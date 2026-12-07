@@ -13,7 +13,7 @@ text = (root / 'report_final.md').read_text(encoding='utf-8')
 styles = getSampleStyleSheet()
 styles.add(ParagraphStyle(name='PaperTitle', parent=styles['Title'], fontName='Helvetica-Bold', fontSize=16, leading=19, alignment=TA_CENTER, spaceAfter=10))
 styles.add(ParagraphStyle(name='PaperBody', parent=styles['BodyText'], fontName='Helvetica', fontSize=10.5, leading=15, spaceAfter=9))
-styles.add(ParagraphStyle(name='PaperHeading', parent=styles['Heading2'], fontName='Helvetica-Bold', fontSize=12, leading=15, spaceBefore=8, spaceAfter=8))
+styles.add(ParagraphStyle(name='PaperHeading', parent=styles['Heading2'], fontName='Helvetica-Bold', fontSize=12, leading=15, spaceBefore=8, spaceAfter=8, keepWithNext=True))
 styles.add(ParagraphStyle(name='PaperReference', parent=styles['PaperBody'], fontSize=9, leading=13))
 
 def safe(text):
@@ -48,7 +48,7 @@ for block in text.split('\n\n'):
     else:
         style=styles['PaperReference'] if block.startswith('[') else styles['PaperBody']
         paragraph = Paragraph(safe(block.replace('\n',' ')), style)
-        story.append(KeepTogether([paragraph]) if block.startswith('[') else paragraph)
+        story.append(KeepTogether([paragraph]) if block.startswith(('[', 'A preference-setting demonstration')) else paragraph)
 doc.build(story,onFirstPage=footer,onLaterPages=footer)
 print(root / 'VP8_Final_Report.pdf')
 

@@ -64,3 +64,13 @@ The matched-seed experiment compares three independent LLM responses per pair wi
 The chronological prospective ablation uses the previous transition to optimize and locks a suite before scoring the next transition. Reproduce with `.\.venv\Scripts\python -m experiments.prospective --output results/prospective_reproduction`. This ablation includes a historical-risk-seeded method and no LLM. The command refuses to overwrite the original run data. Then regenerate comparisons with `.\.venv\Scripts\python -m experiments.analyze_prospective --input results/prospective_reproduction` and the chart with `.\.venv\Scripts\python -m experiments.plot_prospective --input results/prospective_reproduction`. The recorded outcomes and analysis are in `results/prospective`.
 
 The user's single preference-setting demonstration is not a human study and did not include review of candidate solutions. The final report `report/VP8_Final_Report.pdf` documents the revised experiments and remaining limitations; `report/report_final.md` and `report/build_report.py` regenerate it.
+
+## Candidate-pool follow-up
+
+The prospective candidate-pool experiment compares LLM, matched-random, and matched-coverage seed suites drawn from nested 128, 512, and all-eligible pools against full-genome standard NSGA-II. Only the eight seed suites are restricted by the candidate pool; all search operators can use the complete eligible configuration set. All methods optimize previous-transition measurements, select a suite under a prior-cost cap, then score held-out outcomes. Three target pairs, one LLM response per pool/pair and ten search seeds per condition make this an exploratory study. Two LLM seed sets include deterministic random repair, documented in the cached responses. The recorded cold timing is a lower bound and excludes shared preparation and a discarded preliminary API response.
+
+Recorded raw data, response caches, and Holm-corrected comparisons are under `results/pool_size_study`. Replay in a fresh folder using cached responses without API calls:
+
+```powershell
+.\.venv\Scripts\python -m experiments.pool_size_study --output results/pool_size_reproduction --seed-cache results/pool_size_study/seeds
+```
