@@ -47,7 +47,8 @@ for block in text.split('\n\n'):
         story.append(Paragraph(safe(heading),styles['PaperHeading']))
     else:
         style=styles['PaperReference'] if block.startswith('[') else styles['PaperBody']
-        story.append(Paragraph(safe(block.replace('\n',' ')),style))
+        paragraph = Paragraph(safe(block.replace('\n',' ')), style)
+        story.append(KeepTogether([paragraph]) if block.startswith('[') else paragraph)
 doc.build(story,onFirstPage=footer,onLaterPages=footer)
 print(root / 'VP8_Final_Report.pdf')
 

@@ -41,7 +41,7 @@ def main():
         if name == 'seed':
             p.add_argument('--model')
         else:
-            p.add_argument('--method', choices=['random','nsga2','seeded','interactive','greedy'], default='nsga2')
+            p.add_argument('--method', choices=['random','nsga2','seeded','interactive','greedy','sampled_greedy'], default='nsga2')
             p.add_argument('--budget', type=int, default=200)
             p.add_argument('--population', type=int, default=20)
             p.add_argument('--mutation-rate', type=float)

@@ -104,13 +104,13 @@ def run_search(method, evaluator, n_bits, budget, seed, population_size=40,
                progress=None):
     """Run search with one evaluation charged per call to evaluator.
 
-    Methods: random, nsga2, seeded, interactive, greedy. The evaluator receives
+    Methods: random, nsga2, seeded, interactive, greedy, sampled_greedy. The evaluator receives
     a binary list and returns recall, coverage, cost and optionally severity.
     Seed suites are binary vectors. Preference is a dict with positive max_cost,
     recall_weight and coverage_weight. review(front) can return that dict.
     History snapshots and the final front store selected indices in 'suite'.
     """
-    methods = {"random", "nsga2", "seeded", "interactive", "greedy"}
+    methods = {"random", "nsga2", "seeded", "interactive", "greedy", "sampled_greedy"}
     if method not in methods:
         raise ValueError(f"Unknown method {method!r}; choose from {sorted(methods)}")
     if n_bits < 1 or budget < 1 or population_size < 2:
@@ -172,13 +172,15 @@ def run_search(method, evaluator, n_bits, budget, seed, population_size=40,
     if method == "random":
         while evaluations < budget:
             evaluate(_random_suite(n_bits, rng))
-    elif method == "greedy":
+    elif method in {"greedy", "sampled_greedy"}:
         # Each candidate addition is one charged evaluation, including rejected moves.
         selected = [0] * n_bits
         remaining = list(range(n_bits))
         while remaining and evaluations < budget:
             best, best_index = None, None
-            for index in remaining:
+            candidates = (rng.sample(remaining, min(16, len(remaining)))
+                          if method == "sampled_greedy" else remaining)
+            for index in candidates:
                 if evaluations >= budget:
                     break
                 trial = selected.copy()
@@ -195,12 +197,14 @@ def run_search(method, evaluator, n_bits, budget, seed, population_size=40,
             evaluate(selected)
     else:
         size = min(population_size, budget)
-        if method == "interactive":
+        if method in {"seeded", "interactive"}:
             size = min(size, midpoint)
         population = []
         for i in range(size):
             bits = seeds[i % len(seeds)] if method in {"seeded", "interactive"} and i < len(seeds) else _random_suite(n_bits, rng)
             population.append(evaluate(bits))
+        if method in {"seeded", "interactive"} and evaluations == midpoint:
+            snapshot(force=True)
         while evaluations < budget:
             if method == "interactive" and active_preference is None and evaluations >= midpoint:
                 snapshot(force=True)
@@ -212,7 +216,7 @@ def run_search(method, evaluator, n_bits, budget, seed, population_size=40,
                                  "preference": dict(active_preference)}
             # Stop the current batch exactly at the interaction point.
             limit = min(size, budget - evaluations)
-            if method == "interactive" and active_preference is None:
+            if method in {"seeded", "interactive"} and evaluations < midpoint:
                 limit = min(limit, midpoint - evaluations)
             ranking = _ordered(population, active_preference)
             rank_by_index = {idx: rank for rank, idx in enumerate(ranking)}
@@ -230,6 +234,8 @@ def run_search(method, evaluator, n_bits, budget, seed, population_size=40,
                 if not any(child):
                     child[rng.randrange(n_bits)] = 1
                 offspring.append(evaluate(child))
+            if method in {"seeded", "interactive"} and evaluations == midpoint:
+                snapshot(force=True)
             combined = population + offspring
             population = [combined[i] for i in _ordered(combined, active_preference)[:size]]
     snapshot(force=True)
