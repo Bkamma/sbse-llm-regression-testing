@@ -1,0 +1,121 @@
+{
+  "source": "data\\VP8\\measurements.csv",
+  "sha256": "779596abec96fa439e84d0a4a87be49a6266d062bacb9f0382501ac170ebc2eb",
+  "rows": 41040,
+  "unique_configurations": 2736,
+  "revisions": {
+    "v0.9.1": 2736,
+    "v0.9.2": 2736,
+    "v0.9.5": 2736,
+    "v0.9.6": 2736,
+    "v0.9.7": 2736,
+    "v0.9.7-p1": 2736,
+    "v1.0.0": 2736,
+    "v1.1.0": 2736,
+    "v1.2.0": 2736,
+    "v1.3.0": 2736,
+    "v1.4.0": 2736,
+    "v1.5.0": 2736,
+    "v1.6.1": 2736,
+    "v1.7.0": 2736,
+    "v1.8.0": 2736
+  },
+  "feature_names": [
+    "root",
+    "twoPass",
+    "quality",
+    "bestQuality",
+    "goodQuality",
+    "rtQuality",
+    "constantBitrate",
+    "autoAltRef",
+    "noAltRef",
+    "allowResize",
+    "threads_1",
+    "threads_2",
+    "threads_3",
+    "threads_4",
+    "threads",
+    "tokenParts_0",
+    "tokenParts_1",
+    "tokenParts_2",
+    "tokenParts",
+    "arnrMaxFrames_0",
+    "arnrMaxFrames_5",
+    "arnrMaxFrames_15",
+    "arnrMaxFrames",
+    "arnrStrength_0",
+    "arnrStrength_3",
+    "arnrStrength_6",
+    "arnrStrength"
+  ],
+  "duplicate_revision_configurations": 0,
+  "rows_with_missing_values": 0,
+  "excluded_misrecorded_rows_by_revision": {
+    "v1.4.0": 480,
+    "v1.5.0": 480,
+    "v1.6.1": 480,
+    "v1.7.0": 480,
+    "v1.8.0": 480
+  },
+  "runtime_unit": "source units (VP8 dataset README does not specify unit)",
+  "exclusion_rule": "Exclude rtQuality=1 and twoPass=1 in revisions v1.4.0 and later; intersect eligible configurations across both releases.",
+  "adjacent_pairs": [
+    [
+      "v0.9.1",
+      "v0.9.2"
+    ],
+    [
+      "v0.9.2",
+      "v0.9.5"
+    ],
+    [
+      "v0.9.5",
+      "v0.9.6"
+    ],
+    [
+      "v0.9.6",
+      "v0.9.7"
+    ],
+    [
+      "v0.9.7",
+      "v0.9.7-p1"
+    ],
+    [
+      "v0.9.7-p1",
+      "v1.0.0"
+    ],
+    [
+      "v1.0.0",
+      "v1.1.0"
+    ],
+    [
+      "v1.1.0",
+      "v1.2.0"
+    ],
+    [
+      "v1.2.0",
+      "v1.3.0"
+    ],
+    [
+      "v1.3.0",
+      "v1.4.0"
+    ],
+    [
+      "v1.4.0",
+      "v1.5.0"
+    ],
+    [
+      "v1.5.0",
+      "v1.6.1"
+    ],
+    [
+      "v1.6.1",
+      "v1.7.0"
+    ],
+    [
+      "v1.7.0",
+      "v1.8.0"
+    ]
+  ]
+}

@@ -1,0 +1,55 @@
+{
+  "criteria": "highest mean normalized hypervolume over six training runs; ties favor first listed",
+  "runs": [
+    {
+      "population_size": 10,
+      "mutation_rate": 0.0002,
+      "mean_hypervolume": 0.496958525511985
+    },
+    {
+      "population_size": 10,
+      "mutation_rate": 0.0004,
+      "mean_hypervolume": 0.48829103405568053
+    },
+    {
+      "population_size": 10,
+      "mutation_rate": 0.0008,
+      "mean_hypervolume": 0.49899183144199544
+    },
+    {
+      "population_size": 20,
+      "mutation_rate": 0.0002,
+      "mean_hypervolume": 0.49752601536913654
+    },
+    {
+      "population_size": 20,
+      "mutation_rate": 0.0004,
+      "mean_hypervolume": 0.5029431935079396
+    },
+    {
+      "population_size": 20,
+      "mutation_rate": 0.0008,
+      "mean_hypervolume": 0.4988477713112364
+    },
+    {
+      "population_size": 40,
+      "mutation_rate": 0.0002,
+      "mean_hypervolume": 0.5777826574084606
+    },
+    {
+      "population_size": 40,
+      "mutation_rate": 0.0004,
+      "mean_hypervolume": 0.5841793241074481
+    },
+    {
+      "population_size": 40,
+      "mutation_rate": 0.0008,
+      "mean_hypervolume": 0.5834869260011124
+    }
+  ],
+  "selected": {
+    "population_size": 40,
+    "mutation_rate": 0.0004,
+    "mean_hypervolume": 0.5841793241074481
+  }
+}
