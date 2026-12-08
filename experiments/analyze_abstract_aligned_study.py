@@ -6,6 +6,7 @@ from pathlib import Path
 from statistics import median
 import numpy as np
 from scipy.stats import wilcoxon
+from vp8sbse.data import revision_key
 import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
@@ -58,12 +59,22 @@ def hv(points,ref=1.01):
  dim=len(points[0]); pts=nondominated([p for p in points if all(0<=x<ref for x in p)])
  if not pts:return 0.0
  if dim==1:return max(0.0,ref-min(p[0] for p in pts))
- # Exact recursive slicing. Fronts are modest because each run has a fixed budget.
- coords=sorted({p[0] for p in pts}|{ref}); total=0.0
- for lo,hi in zip(coords,coords[1:]):
-  active=[p[1:] for p in pts if p[0]<=lo]
-  if active:total+=(hi-lo)*hv(active,ref)
- return total
+ if dim==2:
+  # Exact 2-D sweep: x ascends while the nondominated y coordinate descends.
+  ordered=sorted(pts,key=lambda p:p[0]);area=0.0
+  for i,p in enumerate(ordered):
+   nxt=ordered[i+1][0] if i+1<len(ordered) else ref
+   area+=(nxt-p[0])*(ref-p[1])
+  return area
+ # Exact 3-D sweep, updating the active 2-D skyline at each x coordinate.
+ ordered=sorted(pts,key=lambda p:p[0]);active=[];volume=0.0;i=0
+ while i<len(ordered):
+  x=ordered[i][0]
+  while i<len(ordered) and ordered[i][0]==x:
+   active.append((ordered[i][1],ordered[i][2]));i+=1
+  next_x=ordered[i][0] if i<len(ordered) else ref
+  if next_x>x and active:volume+=(next_x-x)*hv(active,ref)
+ return volume
 
 def dist(a,b):return math.sqrt(sum((x-y)**2 for x,y in zip(a,b)))
 def igd(front,reference):
@@ -86,7 +97,7 @@ def mean_preference(front,cap):
  if not feasible:return 0.0
  return max(.5*float(p['coverage'])+.5*max(0.,1-float(p['cost'])/cap) for p in feasible)
 
-def bootstrap_median_ci(values,seed=1977,n_boot=5000):
+def bootstrap_median_ci(values,seed=1977,n_boot=2000):
  if not values:return (None,None)
  arr=np.asarray(values,dtype=float);rng=np.random.default_rng(seed)
  sims=np.median(arr[rng.integers(0,len(arr),size=(n_boot,len(arr)))],axis=1)
@@ -147,31 +158,33 @@ def build_metrics(runs):
 
 def comparisons(metrics):
  groups=defaultdict(dict)
- for r in metrics:groups[(r['instance'],r['threshold'])][(r['method'],r['seed'])]=r
+ for r in metrics:
+  for metric in METRICS:groups[(r['threshold'],metric)][(r['instance'],r['method'],r['seed'])]=r[metric]
  methods=list(LABELS);rows=[]
- for (instance,threshold),runs in sorted(groups.items()):
-  for metric in METRICS:
-   for i,a in enumerate(methods):
-    for b in methods[i+1:]:
-     common=sorted(s for (m,s) in runs if m==a and (b,s) in runs)
-     x=[runs[(a,s)][metric] for s in common];y=[runs[(b,s)][metric] for s in common]
-     pairs=[(u,v) for u,v in zip(x,y) if u is not None and v is not None and math.isfinite(float(u)) and math.isfinite(float(v))]
-     if len(pairs)<2:continue
-     x=[float(u) for u,v in pairs];y=[float(v) for u,v in pairs]
-     diffs=[u-v for u,v in pairs]
-     test=wilcoxon(diffs,zero_method='pratt',alternative='two-sided',method='auto') if any(diffs) else None
-     lo,hi=bootstrap_median_ci(diffs,seed=sum(map(ord,instance+metric+a+b))+int(threshold*1000))
-     rows.append({'instance':instance,'threshold':threshold,'metric':metric,'first':a,'second':b,'n_paired':len(pairs),
-      'median_first':median(x),'median_second':median(y),'median_paired_difference':median(diffs),
-      'paired_median_ci95_low':lo,'paired_median_ci95_high':hi,'a12_first_better':a12_better(x,y,metric),
-      'p_value':float(test.pvalue) if test else 1.0,'p_holm':None})
+ # Pair by transition and seed, then test over all transitions. This avoids a
+ # separate test for every transition and keeps the 13×30 matched observations.
+ for (threshold,metric),runs in sorted(groups.items()):
+  for i,a in enumerate(methods):
+   for b in methods[i+1:]:
+    common=sorted((pair,seed) for (pair,m,seed) in runs if m==a and (pair,b,seed) in runs)
+    pairs=[(runs[(pair,a,seed)],runs[(pair,b,seed)]) for pair,seed in common]
+    pairs=[(u,v) for u,v in pairs if u is not None and v is not None and math.isfinite(float(u)) and math.isfinite(float(v))]
+    if len(pairs)<2:continue
+    x=[float(u) for u,v in pairs];y=[float(v) for u,v in pairs]
+    diffs=[u-v for u,v in pairs]
+    test=wilcoxon(diffs,zero_method='pratt',alternative='two-sided',method='auto') if any(diffs) else None
+    lo,hi=bootstrap_median_ci(diffs,seed=sum(map(ord,metric+a+b))+int(threshold*1000))
+    rows.append({'scope':'all_transitions','threshold':threshold,'metric':metric,'first':a,'second':b,'n_paired':len(pairs),
+     'median_first':median(x),'median_second':median(y),'median_paired_difference':median(diffs),
+     'paired_median_ci95_low':lo,'paired_median_ci95_high':hi,'a12_first_better':a12_better(x,y,metric),
+     'p_value':float(test.pvalue) if test else 1.0,'p_holm':None})
  return holm(rows)
 
 def write_summaries(metrics,out):
  groups=defaultdict(list)
  for r in metrics:groups[(r['instance'],r['threshold'],r['method'])].append(r)
  transition=[]
- for (pair,t,m),rows in sorted(groups.items()):
+ for (pair,t,m),rows in sorted(groups.items(),key=lambda item:(item[0][1],revision_key(item[0][0].split('__')[0]),revision_key(item[0][0].split('__')[1]),item[0][2])):
   row={'instance':pair,'threshold':t,'method':m,'runs':len(rows),'training_regressions':rows[0]['training_regressions'],'heldout_regressions':rows[0]['heldout_regressions']}
   for key in METRICS+['initial_seed_recall','initial_seed_severity_recall','initial_seed_coverage','initial_seed_cost_fraction']:
    vals=[float(r[key]) for r in rows if r.get(key) is not None]
@@ -195,30 +208,40 @@ def write_summaries(metrics,out):
 
 def plot_all(runs,metrics,groups,refs,out):
  figdir=out/'figures';figdir.mkdir(parents=True,exist_ok=True)
- # Aggregate convergence: median within each target, then median across targets.
- threshold=.05; grid=list(range(40,601,40)); series=defaultdict(lambda:defaultdict(list))
+ # Plot objective trajectories directly. This is a clearer view of the three
+ # competing goals and avoids recomputing hypervolume thousands of times.
+ thresholds=sorted({float(r['threshold']) for r in metrics});threshold=.05 if .05 in thresholds else thresholds[0]
+ grid=list(range(40,601,40)); series=defaultdict(lambda:defaultdict(list))
  for r in runs:
   if float(r['threshold'])!=threshold:continue
-  hasreg=bool(r['training_regressions']);scale=float(r['training_full_cost'])
+  scale=float(r['training_full_cost'])
   hist=r.get('history',[])
-  vals=[];last=0.0
+  vals=[];best_detection=0.0;best_coverage=0.0;best_cost=1.0
   for step in grid:
    snaps=[h for h in hist if int(h['evaluations'])<=step]
    if snaps:
-    v=hv(front_vectors(snaps[-1]['front'],hasreg,scale));last=max(last,v)
-   vals.append(last)
+    front=snaps[-1]['front']
+    best_detection=max(best_detection,max((float(p.get('detection_score') or 0.) for p in front),default=0.))
+    best_coverage=max(best_coverage,max((float(p['coverage']) for p in front),default=0.))
+    best_cost=min(best_cost,min((float(p['cost'])/scale for p in front),default=1.))
+   vals.append((best_detection,best_coverage,best_cost))
   series[r['method']][r['instance']].append(vals)
- fig,ax=plt.subplots(figsize=(10,5.7),layout='constrained')
+ fig,axs=plt.subplots(1,3,figsize=(14,4.8),layout='constrained')
+ specs=[(0,'Detection score (larger is better)','Detection convergence'),(1,'Feature-pair coverage (larger is better)','Coverage convergence'),(2,'Suite cost / full-suite cost (smaller is better)','Cost convergence')]
+ curve=[]
  for m,by_pair in series.items():
-  pair_curves=[]
-  for pair,curves in by_pair.items():pair_curves.append(np.median(np.asarray(curves),axis=0))
+  pair_curves=[np.median(np.asarray(curves),axis=0) for curves in by_pair.values()]
   med=np.median(np.asarray(pair_curves),axis=0)
-  ax.plot(grid,med,marker='o',label=LABELS.get(m,m),color=COLORS.get(m))
- ax.set(xlabel='Objective evaluations (initial population included)',ylabel='Training hypervolume (larger is better)',title='Median convergence across 13 held-out transitions')
- ax.grid(alpha=.25);ax.legend(frameon=False,ncol=2);fig.savefig(figdir/'convergence_hypervolume.png',dpi=180);plt.close(fig)
+  for j,(col,ylabel,title) in enumerate(specs):
+   axs[j].plot(grid,med[:,col],marker='o',label=LABELS.get(m,m),color=COLORS.get(m))
+   for step,val in zip(grid,med[:,col]):curve.append({'method':m,'objective':title,'evaluations':step,'median_transition_value':float(val)})
+ for j,(_,ylabel,title) in enumerate(specs):
+  axs[j].set(xlabel='Objective evaluations',ylabel=ylabel,title=title);axs[j].grid(alpha=.25)
+ axs[0].legend(frameon=False,fontsize=8)
+ fig.savefig(figdir/'objective_convergence.png',dpi=180);plt.close(fig)
 
  # Held-out outcome distributions; each datapoint is one run on one target transition with regressions.
- primary=[r for r in metrics if float(r['threshold'])==.05]
+ primary=[r for r in metrics if float(r['threshold'])==threshold]
  methods=[m for m in LABELS if any(r['method']==m for r in primary)]
  fig,axs=plt.subplots(2,2,figsize=(13,8),layout='constrained')
  chart=[('target_recall','Held-out regression recall',True),('target_severity_recall','Held-out severity recall',True),
@@ -230,7 +253,7 @@ def plot_all(runs,metrics,groups,refs,out):
    if x:vals.append(x);labs.append(LABELS[m])
   if vals:ax.boxplot(vals,tick_labels=labs,showfliers=False,showmeans=True);ax.tick_params(axis='x',labelrotation=28)
   ax.set_title(title);ax.grid(axis='y',alpha=.2)
- fig.suptitle('Held-out suite outcomes at the 5% regression threshold',fontweight='bold')
+ fig.suptitle(f'Held-out suite outcomes at the {threshold*100:g}% regression threshold',fontweight='bold')
  fig.savefig(figdir/'heldout_metric_distributions.png',dpi=180);plt.close(fig)
 
  # Transition medians so the reader can see where performance varied.
@@ -238,7 +261,7 @@ def plot_all(runs,metrics,groups,refs,out):
  for r in primary:
   if r['method'] in ('nsga2','llm_seed_nsga2','interactive_llm_nsga2'):
    summ.append(r)
- pairs=sorted({r['instance'] for r in summ});fig,axs=plt.subplots(2,1,figsize=(13,8),sharex=True,layout='constrained')
+ pairs=sorted({r['instance'] for r in summ},key=lambda pair:(revision_key(pair.split('__')[0]),revision_key(pair.split('__')[1])));fig,axs=plt.subplots(2,1,figsize=(13,8),sharex=True,layout='constrained')
  for ax,field,title in [(axs[0],'target_recall','Held-out regression recall'),(axs[1],'target_cost_fraction','Held-out cost fraction')]:
   for m in ('nsga2','llm_seed_nsga2','interactive_llm_nsga2'):
    ys=[]
@@ -251,7 +274,7 @@ def plot_all(runs,metrics,groups,refs,out):
  fig.savefig(figdir/'transition_case_comparison.png',dpi=180);plt.close(fig)
 
  # One saved run illustrates the midpoint review and post-review continuation.
- candidates=[r for r in runs if r['method']=='interactive_llm_nsga2' and r['instance']=='v1.3.0__v1.4.0' and float(r['threshold'])==.05 and int(r['seed'])==101]
+ candidates=[r for r in runs if r['method']=='interactive_llm_nsga2' and r['instance']=='v1.3.0__v1.4.0' and float(r['threshold'])==threshold and int(r['seed'])==101]
  if candidates:
   r=candidates[0];cap=float(r['fixed_preference_profile']['max_cost']);scale=float(r['training_full_cost'])
   review=r.get('review');fig,ax=plt.subplots(figsize=(8.5,5.7),layout='constrained')
@@ -265,20 +288,16 @@ def plot_all(runs,metrics,groups,refs,out):
   ax.grid(alpha=.25);ax.legend(frameon=False);fig.savefig(figdir/'midpoint_preference_example.png',dpi=180);plt.close(fig)
 
  # Convergence table uses exact stored archive snapshots.
- curve=[]
- for m,by_pair in series.items():
-  for j,step in enumerate(grid):
-   pair_medians=[float(np.median(np.asarray(curves)[:,j])) for curves in by_pair.values() if curves]
-   curve.append({'method':m,'evaluations':step,'median_transition_curve_hv':float(np.median(pair_medians)) if pair_medians else None})
  csv_write(out/'convergence_summary.csv',curve)
 
 def main():
  ap=argparse.ArgumentParser(description=__doc__);ap.add_argument('--input',action='append',required=True,help='Study output root, repeat for main and sensitivity');ap.add_argument('--output',default='results/abstract_aligned_study/analysis');args=ap.parse_args()
- out=Path(args.output);out.mkdir(parents=True,exist_ok=True);runs=load_runs(args.input)
+ out=Path(args.output);out.mkdir(parents=True,exist_ok=True);print('Loading raw run histories...',flush=True);runs=load_runs(args.input)
  if not runs:raise SystemExit('No aligned raw run files were found')
- metrics,groups,refs=build_metrics(runs);comps=comparisons(metrics)
+ print(f'Loaded {len(runs)} runs; computing per-run metrics...',flush=True);metrics,groups,refs=build_metrics(runs)
+ print('Computing paired statistics...',flush=True);comps=comparisons(metrics)
  csv_write(out/'run_metrics.csv',metrics);csv_write(out/'comparisons.csv',comps)
- transition,method=write_summaries(metrics,out);plot_all(runs,metrics,groups,refs,out)
+ print('Writing summaries and charts...',flush=True);transition,method=write_summaries(metrics,out);plot_all(runs,metrics,groups,refs,out)
  summary={'raw_run_count':len(runs),'transition_threshold_groups':len(groups),'methods':sorted({r['method'] for r in runs}),
   'thresholds':sorted({float(r['threshold']) for r in runs}),'targets':sorted({r['instance'] for r in runs}),
   'statistical_test':'paired two-sided Wilcoxon signed-rank over matching run seeds; paired median-difference bootstrap CI; Vargha-Delaney A12; Holm adjustment within threshold x metric families',
@@ -290,3 +309,4 @@ def main():
  for row in method:
   if row['threshold']==.05:print('5% summary',row)
 if __name__=='__main__':main()
+

@@ -1,118 +1,102 @@
-# VP8 SBSE: LLM-seeded regression-test suite selection
+# VP8 SBSE: Interactive LLM-Seeded NSGA-II
 
-This repository implements and evaluates multi-objective search for selecting VP8 configurations to test across releases. The final study asks how replacing random NSGA-II initial suites with 1, 20, or 40 history-informed LLM suggestions changes held-out regression recall, feature-pair coverage, test cost, and search time.
+This repository implements the project promised in the submitted abstract: use standard NSGA-II to select VP8 configuration regression-test suites, then study whether an LLM-informed initial suite and engineer preference at a Pareto review improve the results.
 
-## Final submission files
+## Final submission artifacts
 
-- **Report (PDF):** [`report/VP8_Final_Report.pdf`](report/VP8_Final_Report.pdf), 6–10-page conference-style study.
-- **Slides:** [`report/VP8_Final_Comparative_Presentation_v3.pptx`](report/VP8_Final_Comparative_Presentation_v3.pptx), 12-slide comparative presentation with execution-flow diagrams, statistical examples, and speaker notes.
-- **Presenter guide:** [`report/presenter_guide.md`](report/presenter_guide.md), plain-English definitions, slide talk track, demo notes, and likely questions.
+- **Report:** [`report/VP8_Final_Report.pdf`](report/VP8_Final_Report.pdf), eight-page abstract-aligned report.
+- **Slides:** [`report/VP8_Interactive_LLM_NSGA_Aligned_v6.pptx`](report/VP8_Interactive_LLM_NSGA_Aligned_v6.pptx), 12-slide deck with editable execution flow diagrams, charts, speaker notes, and a live-demo handoff.
+- **Presenter guide:** [`report/presenter_guide.md`](report/presenter_guide.md), plain-English terms, slide talk track, stats and questions.
 - **Report source:** [`report/report_final.md`](report/report_final.md); rebuild with `python report/build_report.py`.
-- **Authoritative experiment:** `experiments/llm_population_study.json` and `results/llm_population_study/`.
-- **Earlier studies:** preserved separately in `results/`; see [Study map](#study-map).
+- **Slide source:** [`report/build_abstract_aligned_presentation.mjs`](report/build_abstract_aligned_presentation.mjs).
+- **Main study configuration:** [`experiments/abstract_aligned_main.json`](experiments/abstract_aligned_main.json).
+- **Sensitivity configuration:** [`experiments/abstract_aligned_sensitivity.json`](experiments/abstract_aligned_sensitivity.json).
 
-## Main study at a glance
+## Study in one view
 
-| Method | Initial population of 40 suites |
-| --- | --- |
-| Random NSGA-II | 40 random |
-| LLM-1 | 1 LLM + 39 random |
-| LLM-20 | 20 LLM + 20 random |
-| LLM-40 | 40 LLM |
+The problem is selecting a non-empty suite of VP8 configurations. Each suite is a binary vector over the configurations eligible for that release transition. The fitness function maximizes detection (50% regression recall, 50% severity recall) and feature-value-pair coverage, while minimizing measured execution cost.
 
-All methods use the same eligibility rules, fitness objectives, NSGA-II operators, population size, 400 objective evaluations, 13 chronological release transitions, and 30 paired stochastic search seeds per transition. This is 1,560 searches. The 30 searches on a transition reuse one cached LLM pool; they do not represent 30 separate LLM generations.
+The six methods are Random Search, sampled coverage-greedy, standard NSGA-II, matched-random-seed NSGA-II, LLM-seeded NSGA-II, and interactive LLM-seeded NSGA-II. The four proposal-level methods are Random Search, coverage-greedy, standard NSGA-II, and interactive LLM-seeded NSGA-II. In the two LLM methods, one cached full-context LLM suite occupies one of 40 starting slots and the other 39 suites are random. The interactive method applies a preference after the search shows its initial Pareto front at evaluation 300. The preference changes selection, not the fitness equations.
 
-The main result is mixed. On the nine transitions with target regressions, the median of transition-level median recall was 0.0278 for random NSGA-II, 0.0191 for LLM-1, 0.0184 for LLM-20, and 0 for LLM-40. More LLM suites generally lowered final test cost, while feature-pair coverage stayed close to complete. LLM API pool-generation time was much longer than the local search time. See the report for per-transition significance, effect sizes, confidence intervals, and limitations.
+The primary study has 13 chronological transitions, 30 paired random seeds per method and transition, and 600 complete suite fitness evaluations per run (2,340 runs). Threshold sensitivity uses 2% and 10% on three representative transitions (1,080 runs). The same cached LLM suggestion is reused across 30 stochastic runs for each transition; these do not represent 30 distinct LLM responses.
+
+At 5%, standard NSGA-II and LLM-seeded NSGA-II did not differ significantly after Holm correction on hypervolume, IGD, held-out recall, severity recall, coverage, cost fraction or preference satisfaction. Median selected held-out recall was zero across methods. Interactive preference-guided NSGA-II increased coverage and reduced cost as intended, but did not improve recall and had lower general Pareto quality. The report gives the paired tests, effect sizes, confidence intervals and transition-level results. The result does not establish an accuracy gain or end-to-end speedup from LLM seeding.
 
 ## Project structure
 
 ```text
-data/VP8/                       VP8 dataset and source documentation
-vp8sbse/                        data, fitness, search, CLI modules
-experiments/                    experiment runners, configs, and analysis scripts
-results/llm_population_study/    authoritative 1/20/40 raw runs, pools, stats, charts
-results/single_seed_study_delivery/ earlier Random Search/single-seed comparison
-results/                         other preserved pilot, tuning, and follow-up studies
-report/                          final report, deck, presenter guide, build scripts
-seeds/                           cached per-pair LLM seeds for CLI demonstrations
-.env.example                     safe template; contains no credentials
-requirements.txt                 Python dependency list
+data/VP8/                                  VP8 dataset and source documentation
+vp8sbse/                                   data, fitness, search and CLI modules
+experiments/abstract_aligned_study.py      chronological holdout experiment runner
+experiments/analyze_abstract_aligned_study.py analysis and charts from raw run JSON
+experiments/abstract_aligned_*.json        primary and sensitivity experiment settings
+results/abstract_aligned_study/main_600/   primary per-run histories (local)
+results/abstract_aligned_study/sensitivity_2_10/ sensitivity per-run histories (local)
+results/abstract_aligned_study/analysis/   per-run metric CSV, statistics and figures
+results/abstract_aligned_study/sensitivity_analysis/ sensitivity tables and charts
+results/llm_population_study/llm_pools/    cached LLM prompts, responses and validated suites
+report/                                    final PDF, PPTX, sources and presenter guide
+requirements.txt                           Python dependencies
+.env.example                               safe API-key template
 ```
+
+Per-run JSON preserves the candidate fronts and convergence history and is several gigabytes. The compact `run_metrics.csv`, transition summaries, comparison tables and charts record outcomes for all 2,340 primary searches and 1,080 sensitivity searches. To keep GitHub manageable, the large full-history JSON folders are retained locally and can be regenerated with the fixed configs and cached LLM pools.
 
 ## Setup
 
-Use Python 3.11 or newer. From the repository root:
+Use Python 3.11 or newer. From the project root:
 
 ```powershell
 py -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
 
-Most reproductions use the committed cached inputs and do not need an API key. To generate new LLM proposals, copy `.env.example` to `.env` and set `OPENAI_API_KEY` and (optionally) `OPENAI_MODEL`. `.env` is ignored by Git; never commit or display it. The recorded study used `gpt-5.6-luna`. New model requests may incur API charges and may not reproduce the same wording or exact candidate pool.
+The cached experiment pools allow reproduction without an API call. To request fresh LLM suggestions, copy `.env.example` to `.env` and set `OPENAI_API_KEY`; optionally set `OPENAI_MODEL`. The `.env` file is ignored by Git. Never commit or print the key. The stored pool used `gpt-5.6-luna`. New model responses may differ and can incur API charges.
 
-## Reproduce the authoritative analysis
+## Reproduce the primary and sensitivity studies
 
-The raw run histories, prompts, and validated LLM pools are already under `results/llm_population_study`. Recompute summaries and statistical comparisons from the saved runs and regenerate plots:
-
-```powershell
-.\.venv\Scripts\python.exe -m experiments.llm_population_study --analyze-only --output results/llm_population_study
-.\.venv\Scripts\python.exe -m experiments.plot_llm_population_study --input results/llm_population_study
-```
-
-The fixed configuration is `experiments/llm_population_study.json`. It records threshold (5%), budget (400 evaluations per run), population (40), mutation probability (0.0004), search seeds (501–530), LLM population sizes, and the paired-population rule. Raw per-transition JSON is in `results/llm_population_study/runs/`; model pool prompts/responses and validation are in `llm_pools/`; generated figures are in `figures/`. The analysis uses paired Wilcoxon signed-rank tests, paired bootstrap intervals, Vargha–Delaney A12, and Holm correction.
-
-To rerun the complete 1,560-search experiment without fresh model calls, copy the validated LLM pools to a new output folder first. The runner uses the pool files already present under the output directory:
+The configs use the VP8 dataset and cached pools already in this repository. Existing outputs are skipped, so use a fresh output directory to reproduce a complete matrix:
 
 ```powershell
-New-Item -ItemType Directory -Force results/llm_population_reproduction/llm_pools
-Copy-Item results/llm_population_study/llm_pools/* results/llm_population_reproduction/llm_pools/
-.\.venv\Scripts\python.exe -m experiments.llm_population_study --output results/llm_population_reproduction --seed-cache results/single_seed_study_delivery/seeds --model gpt-5.6-luna
-.\.venv\Scripts\python.exe -m experiments.plot_llm_population_study --input results/llm_population_reproduction
+.\.venv\Scripts\python.exe -m experiments.abstract_aligned_study --config experiments/abstract_aligned_main.json --output results/abstract_aligned_study/reproduction_main
+.\.venv\Scripts\python.exe -m experiments.abstract_aligned_study --config experiments/abstract_aligned_sensitivity.json --output results/abstract_aligned_study/reproduction_sensitivity
 ```
 
-If any pool file is missing, the runner will request new model output; check `.env` and API billing before running. The saved analysis and figures can be regenerated without API calls using the analysis commands above.
-
-## Fitness and algorithm
-
-A suite is a non-empty binary vector over eligible configurations: 1 means include the configuration; 0 means leave it out. On each training transition the optimizer:
-
-- maximizes (R(S)=|S\cap G|/|G|), the fraction of threshold-defined prior regressions detected;
-- maximizes (Q(S)=|\cup_{i\in S}P_i|/|P|), the fraction of eligible feature-value pairs represented;
-- minimizes (C(S)=\sum_{i\in S}t_i), the sum of prior later-release runtimes.
-
-The target transition is loaded only after the search suite has been chosen and locked. Recall is undefined if the target has no qualifying regression. Full definitions, operators, study design, and caveats are in the report.
-
-## Single-search CLI and live demo
-
-Inspect available commands:
+Regenerate per-run metrics and figures from the saved JSON histories:
 
 ```powershell
-.\.venv\Scripts\python.exe -m vp8sbse --help
+.\.venv\Scripts\python.exe -m experiments.analyze_abstract_aligned_study --input results/abstract_aligned_study/reproduction_main --output results/abstract_aligned_study/reproduction_analysis
+.\.venv\Scripts\python.exe -m experiments.analyze_abstract_aligned_study --input results/abstract_aligned_study/reproduction_sensitivity --output results/abstract_aligned_study/reproduction_sensitivity_analysis
 ```
 
-Example standard NSGA-II run:
+Outputs include `run_metrics.csv` (one row per independent search run), `transition_summary.csv`, `method_summary.csv`, paired `comparisons.csv`, convergence data, and figures. Statistics use paired Wilcoxon signed-rank tests, paired median-difference bootstrap intervals, Vargha–Delaney A12 and Holm correction. Recall is excluded when the target has no qualifying regressions.
+
+Parameters such as population size, mutation probability, thresholds, evaluation budget, run seeds and preference profile are in the JSON configs. Do not change them for an exact reproduction. A shorter development run can use `--max-targets 1 --max-runs 6`.
+
+## Live preference review demo
+
+The actual interactive demo uses a real cached VP8 LLM suite and pauses at evaluation 300 to show the initial Pareto candidates. Run:
 
 ```powershell
-.\.venv\Scripts\python.exe -m vp8sbse run --old v0.9.1 --new v0.9.2 --method nsga2 --budget 120 --population 40 --mutation-rate 0.0004 --output results/demo.json
+.\.venv\Scripts\python.exe -m experiments.human_preference_demo
 ```
 
-Example cached LLM seed run, if the cache exists:
+Choose a preference and cost cap when prompted. The target result is scored only after search ends and the suite is locked. A non-interactive smoke run is:
 
 ```powershell
-.\.venv\Scripts\python.exe -m vp8sbse run --old v0.9.1 --new v0.9.2 --method seeded --budget 120 --population 40 --mutation-rate 0.0004 --seed-file seeds/v0.9.1__v0.9.2.json --output results/demo_llm.json
+.\.venv\Scripts\python.exe -m experiments.human_preference_demo --auto --output results/abstract_aligned_study/live_demo_smoke.json
 ```
 
-Check `python -m vp8sbse run --help` for the current method names and options. The talk track and definitions for the live run are in `report/presenter_guide.md`. Do not describe local evaluator time as VP8 binary test-execution time.
+The smoke run was completed successfully. It reached all 600 evaluations and printed the held-out target metrics after the search. The demo requires no fresh API call because it reuses a validated cached suggestion.
 
-## Study map
+## Fitness and interpretation
 
-- `results/llm_population_study/` is the authoritative final 1/20/40 population ablation. Use this for main claims about how many LLM suggestions start the population.
-- `results/single_seed_study_delivery/` is a separate earlier comparison that included Random Search and a one-seed condition. Its methods and study purpose differ; do not merge its metrics into the 1/20/40 summaries.
-- `results/prospective/`, `results/pool_size_study/`, `results/expanded_pool_study/`, `results/matched_seed_study/`, and budget/tuning folders are exploratory or supplementary. They are preserved for transparency and are not pooled into the primary results.
-- `report/report_final.md` explains the final population study and caveats. `report/presenter_guide.md` explains the story in simple terms.
+For a suite S and qualifying prior regressions G, recall is `|S ∩ G| / |G|`. Severity recall weights each regression by its relative runtime increase. Detection score is their equal-weight mean. Coverage is the fraction of distinct eligible feature-value pairs represented in S. Cost is the sum of later-release measured runtimes for configurations in S. NSGA-II maximizes detection and coverage while minimizing cost. The fitness remains fixed when an engineer provides a preference; the preference only guides selection among trade-offs.
 
-## Reproducibility and security
+Target-release labels are unavailable to the search and are used only after locking a suite. The study is retrospective. Search wall-clock timings measure local evaluation and algorithm work, not actual VP8 codec execution, API generation latency, or end-to-end deployment time.
 
-All reported stochastic runs use fixed seeds. Search randomness is repeatable under the same code and configuration; wall-clock timings vary by machine. The local API key belongs in `.env`, which is ignored. Cached prompts and responses are retained for audit. Do not upload `.env` or paste its contents into slides, logs, or reports.
+## Security and reproducibility
 
-The statistical unit for the paired tests is the stochastic search run within a release transition. Since one LLM pool is reused within a transition, inference is conditional on that pool. The report explicitly avoids treating all 390 runs per method as 390 independent model responses or treating related transitions as independent projects.
+All stochastic runs use fixed search seeds 101–130. The cached LLM response is held constant within each transition; repeated runs estimate search randomness conditional on that response. Local wall-clock time varies by machine. Do not upload `.env`; it is ignored and does not appear in the Git history.
+
+

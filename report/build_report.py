@@ -12,8 +12,10 @@ root = Path(__file__).resolve().parent
 text = (root / 'report_final.md').read_text(encoding='utf-8')
 styles = getSampleStyleSheet()
 styles.add(ParagraphStyle(name='PaperTitle', parent=styles['Title'], fontName='Helvetica-Bold', fontSize=16, leading=19, alignment=TA_CENTER, spaceAfter=10))
-styles.add(ParagraphStyle(name='PaperBody', parent=styles['BodyText'], fontName='Helvetica', fontSize=10.5, leading=15, spaceAfter=9))
+styles.add(ParagraphStyle(name='PaperBody', parent=styles['BodyText'], fontName='Helvetica', fontSize=10, leading=14, spaceAfter=7))
+styles.add(ParagraphStyle(name='PaperBullet', parent=styles['PaperBody'], leftIndent=14, firstLineIndent=-10, spaceAfter=4))
 styles.add(ParagraphStyle(name='PaperHeading', parent=styles['Heading2'], fontName='Helvetica-Bold', fontSize=12, leading=15, spaceBefore=8, spaceAfter=8, keepWithNext=True))
+styles.add(ParagraphStyle(name='PaperSubheading', parent=styles['Heading3'], fontName='Helvetica-Bold', fontSize=10.5, leading=13, spaceBefore=6, spaceAfter=5, keepWithNext=True))
 styles.add(ParagraphStyle(name='PaperReference', parent=styles['PaperBody'], fontSize=9, leading=13))
 
 def safe(text):
@@ -40,15 +42,20 @@ for block in text.split('\n\n'):
         story.append(KeepTogether([image, Paragraph(safe(match.group(1)), styles['PaperReference'])]))
     elif block.startswith('# '):
         story.append(Paragraph(safe(block[2:]),styles['PaperTitle']))
+    elif block.startswith('### '):
+        story.append(Paragraph(safe(block[4:]),styles['PaperSubheading']))
     elif block.startswith('## '):
         heading=block[3:]
-        if heading.startswith(('2. Related','3. Data','4. Search','5. Experimental')):
-            story.append(PageBreak())
         story.append(Paragraph(safe(heading),styles['PaperHeading']))
     else:
+        lines=block.split('\n')
+        if lines and all(line.startswith('- ') for line in lines):
+            for line in lines: story.append(Paragraph('- '+safe(line[2:]),styles['PaperBullet']))
+            continue
         style=styles['PaperReference'] if block.startswith('[') else styles['PaperBody']
         paragraph = Paragraph(safe(block.replace('\n',' ')), style)
         story.append(KeepTogether([paragraph]) if block.startswith(('[', 'A preference-setting demonstration')) else paragraph)
 doc.build(story,onFirstPage=footer,onLaterPages=footer)
 print(root / 'VP8_Final_Report.pdf')
+
 
