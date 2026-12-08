@@ -7,8 +7,10 @@ import time
 
 
 def _objectives(candidate):
-    recall = candidate["recall"]
-    return (0.0 if recall is None else float(recall),
+    detection = candidate.get("detection_score")
+    # When a transition has no qualifying regression, detection is undefined.
+    # Use a common neutral value so coverage and cost still define the front.
+    return (0.0 if detection is None else float(detection),
             float(candidate["coverage"]), -float(candidate["cost"]))
 
 
@@ -47,7 +49,7 @@ def _crowding(population, indices):
     distances = {i: 0.0 for i in indices}
     if len(indices) <= 2:
         return {i: math.inf for i in indices}
-    for k in range(3):
+    for k in range(len(_objectives(population[indices[0]]))):
         ordered = sorted(indices, key=lambda i: _objectives(population[i])[k])
         low = _objectives(population[ordered[0]])[k]
         high = _objectives(population[ordered[-1]])[k]
@@ -61,14 +63,22 @@ def _crowding(population, indices):
 
 
 def _preference_score(candidate, preference):
-    """Within a Pareto rank, favor the time target and weighted quality."""
+    """Within a Pareto rank, favor the cost limit and stated trade-off."""
     target = float(preference["max_cost"])
     recall_weight = float(preference.get("recall_weight", 1.0))
+    severity_weight = float(preference.get("severity_weight", 0.0))
     coverage_weight = float(preference.get("coverage_weight", 1.0))
+    cost_weight = float(preference.get("cost_weight", 0.0))
     recall = candidate["recall"] if candidate["recall"] is not None else 0.0
-    quality = recall_weight * float(recall) + coverage_weight * float(candidate["coverage"])
-    within = float(candidate["cost"]) <= target
-    excess = max(0.0, float(candidate["cost"]) - target) / target
+    severity_recall = candidate.get("severity_recall")
+    severity_recall = 0.0 if severity_recall is None else float(severity_recall)
+    cost_fraction = float(candidate["cost"]) / target
+    quality = (recall_weight * float(recall)
+               + severity_weight * severity_recall
+               + coverage_weight * float(candidate["coverage"])
+               + cost_weight * max(0.0, 1.0 - cost_fraction))
+    within = cost_fraction <= 1.0
+    excess = max(0.0, cost_fraction - 1.0)
     return (within, quality - excess)
 
 
@@ -101,13 +111,13 @@ def _valid_suite(suite, n):
 
 def run_search(method, evaluator, n_bits, budget, seed, population_size=40,
                mutation_rate=None, seed_suites=None, preference=None, review=None,
-               progress=None):
+               progress=None, initial_population=None, on_evaluation=None):
     """Run search with one evaluation charged per call to evaluator.
 
     Methods: random, nsga2, seeded, interactive, greedy, sampled_greedy. The evaluator receives
-    a binary list and returns recall, coverage, cost and optionally severity.
-    Seed suites are binary vectors. Preference is a dict with positive max_cost,
-    recall_weight and coverage_weight. review(front) can return that dict.
+    a binary list and returns detection_score, recall, severity_recall, coverage, cost and optionally severity.
+    Seed suites are binary vectors. Preference is a dict with positive max_cost
+    and optional recall, severity, coverage and cost weights. review(front) may return it.
     History snapshots and the final front store selected indices in 'suite'.
     """
     methods = {"random", "nsga2", "seeded", "interactive", "greedy", "sampled_greedy"}
@@ -119,13 +129,18 @@ def run_search(method, evaluator, n_bits, budget, seed, population_size=40,
         mutation_rate = 1 / n_bits
     if not 0 <= mutation_rate <= 1:
         raise ValueError("mutation_rate must be between 0 and 1")
-    if method in {"seeded", "interactive"} and not seed_suites:
+    if method in {"seeded", "interactive"} and not seed_suites and not initial_population:
         raise ValueError("Seeded methods require at least one validated seed suite")
+    if initial_population is not None and seed_suites:
+        raise ValueError("Provide seed_suites or initial_population, not both")
     if method == "interactive" and preference is None and review is None:
         raise ValueError("Interactive search requires a preference profile or review callback")
     if preference is not None and float(preference.get("max_cost", 0)) <= 0:
         raise ValueError("Preference max_cost must be positive")
     seeds = [_valid_suite(s, n_bits) for s in (seed_suites or [])]
+    initial = [_valid_suite(s, n_bits) for s in (initial_population or [])]
+    if initial and (len(initial) < 2 or len(initial) > population_size or len(initial) > budget):
+        raise ValueError("initial_population must contain 2..population_size suites and fit within budget")
     rng = random.Random(seed)
     start = time.perf_counter()
     archive = []
@@ -154,7 +169,15 @@ def run_search(method, evaluator, n_bits, budget, seed, population_size=40,
         recall = values["recall"]
         if recall is not None and math.isnan(float(recall)):
             recall = None
+        severity_recall = values.get("severity_recall")
+        if severity_recall is not None and math.isnan(float(severity_recall)):
+            severity_recall = None
+        detection_score = values.get("detection_score")
+        if detection_score is not None and math.isnan(float(detection_score)):
+            detection_score = None
         candidate = {"recall": None if recall is None else float(recall),
+                     "severity_recall": None if severity_recall is None else float(severity_recall),
+                     "detection_score": None if detection_score is None else float(detection_score),
                      "coverage": float(values["coverage"]), "cost": float(values["cost"]),
                      "severity": float(values.get("severity", 0.0)),
                      "suite": [i for i, bit in enumerate(bits) if bit]}
@@ -162,10 +185,16 @@ def run_search(method, evaluator, n_bits, budget, seed, population_size=40,
             raise ValueError("Evaluator returned non-finite coverage or cost")
         if candidate["recall"] is not None and not math.isfinite(candidate["recall"]):
             raise ValueError("Evaluator returned non-finite recall")
+        if candidate["severity_recall"] is not None and not math.isfinite(candidate["severity_recall"]):
+            raise ValueError("Evaluator returned non-finite severity recall")
+        if candidate["detection_score"] is not None and not math.isfinite(candidate["detection_score"]):
+            raise ValueError("Evaluator returned non-finite detection score")
         evaluations += 1
         if not any(_dominates(old, candidate) or _objectives(old) == _objectives(candidate) for old in archive):
             archive = [old for old in archive if not _dominates(candidate, old)]
             archive.append(candidate)
+        if on_evaluation:
+            on_evaluation(dict(candidate), evaluations)
         snapshot()
         return candidate
 
@@ -201,7 +230,12 @@ def run_search(method, evaluator, n_bits, budget, seed, population_size=40,
             size = min(size, midpoint)
         population = []
         for i in range(size):
-            bits = seeds[i % len(seeds)] if method in {"seeded", "interactive"} and i < len(seeds) else _random_suite(n_bits, rng)
+            if initial and i < len(initial):
+                bits = initial[i]
+            elif method in {"seeded", "interactive"} and i < len(seeds):
+                bits = seeds[i]
+            else:
+                bits = _random_suite(n_bits, rng)
             population.append(evaluate(bits))
         if method in {"seeded", "interactive"} and evaluations == midpoint:
             snapshot(force=True)

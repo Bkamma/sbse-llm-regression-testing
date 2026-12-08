@@ -1,60 +1,99 @@
-"""One user-chosen preference demonstration, scored on a held-out transition."""
-import json
+"""Live interactive demo: show the midpoint Pareto front, record a person’s choice, continue."""
+import argparse,json
 from pathlib import Path
 import numpy as np
 from vp8sbse.data import load_instance
 from vp8sbse.fitness import Fitness
 from vp8sbse.search import run_search
-from experiments.prospective import DATA, THRESHOLD, BUDGET, uniformly_exclude_misrecorded, historical_seeds
+from experiments.abstract_aligned_study import ROOT,filtered,common_genome,load_llm_seed,preference_profile,choose_point,score_holdout,pair_id
 
-train = uniformly_exclude_misrecorded(load_instance(DATA, 'v1.2.0', 'v1.3.0', THRESHOLD))
-objective = Fitness(train)
-cap = .1 * float(train.new_runtime.sum())
-preference = {'max_cost': cap, 'recall_weight': 0.0, 'coverage_weight': 1.0}
-recorded_front = []
-def review(front):
-    recorded_front.extend(front)
-    return preference
-seed_suites = historical_seeds(train)
-result = run_search('interactive', objective, train.n, BUDGET, 201, population_size=40,
-                    mutation_rate=.0004, seed_suites=seed_suites, review=review)
-# The user's declared tradeoff was supplied before the reviewed front was shown;
-# pick only from prior predicted coverage/cost, never from held-out outcomes.
-viable = [p for p in result['front'] if p['cost'] <= cap]
-chosen = max(viable, key=lambda p: (p['coverage'], -p['cost'])) if viable else min(result['front'], key=lambda p: p['cost'])
-selected_ids = [train.configuration_ids[i] for i in chosen['suite']]
-baseline = run_search('seeded', objective, train.n, BUDGET, 201, population_size=40, mutation_rate=.0004, seed_suites=seed_suites)
-baseline_viable = [p for p in baseline['front'] if p['cost'] <= cap]
-baseline_choice = max(baseline_viable, key=lambda p: (p['coverage'], -p['cost'])) if baseline_viable else min(baseline['front'], key=lambda p: p['cost'])
-future = uniformly_exclude_misrecorded(load_instance(DATA, 'v1.3.0', 'v1.4.0', THRESHOLD))
-assert train.configuration_ids == future.configuration_ids
-selected = np.zeros(future.n, dtype=np.uint8)
-lookup = {key: index for index, key in enumerate(future.configuration_ids)}
-for key in selected_ids:
-    selected[lookup[key]] = 1
-truth = Fitness(future)
-actual = truth(selected)
-baseline_mask = np.zeros(future.n, dtype=np.uint8)
-baseline_mask[baseline_choice['suite']] = 1
-baseline_actual = truth(baseline_mask)
-record = {'participant_input': 'Balance coverage and test cost',
-          'provenance': 'User selected this preference in project conversation before the front was displayed; no practitioner observed or reviewed that front.',
-          'operationalization': 'Coverage weight 1, historical regression recall weight 0, estimated runtime cap 10% of prior release full-suite cost. These numeric choices were set by implementation.',
-          'training_pair': list(train.pair), 'heldout_pair': list(future.pair),
-          'seed': 201, 'budget': BUDGET, 'review': result['review'],
-          'chosen_from_predicted_front': chosen, 'selected_ids': selected_ids,
-          'heldout_recall': actual['recall'] if truth.regression_count else None,
-          'heldout_coverage': actual['coverage'], 'heldout_cost': actual['cost'],
-          'heldout_cost_fraction': actual['cost']/float(future.new_runtime.sum()),
-          'heldout_regressions': truth.regression_count,
-          'caveat': 'Single user preference setting; front not observed by participant; not a human-subject study.',
-          'matched_unreviewed': {'chosen_from_predicted_front': baseline_choice,
-                                 'heldout_recall': baseline_actual['recall'] if truth.regression_count else None,
-                                 'heldout_coverage': baseline_actual['coverage'],
-                                 'heldout_cost': baseline_actual['cost'],
-                                 'heldout_cost_fraction': baseline_actual['cost'] / float(future.new_runtime.sum()),
-                                 'suite_size': int(baseline_mask.sum())}}
-out = Path('results/prospective/human_preference_demo.json')
-out.parent.mkdir(parents=True, exist_ok=True)
-out.write_text(json.dumps(record, indent=2, allow_nan=False), encoding='utf8')
-print('Selected', len(selected_ids), 'configs; held-out recall', record['heldout_recall'], 'coverage', record['heldout_coverage'], 'actual cost fraction', record['heldout_cost_fraction'])
+DATA=ROOT/'data'/'VP8'
+DEFAULT_TRAIN=('v1.2.0','v1.3.0')
+DEFAULT_TARGET=('v1.3.0','v1.4.0')
+POOL=ROOT/'results'/'llm_population_study'/'llm_pools'
+BUDGET=600
+
+def representatives(front,limit=10):
+    chosen=[]; seen=set()
+    keys=[('detection_score',True),('recall',True),('severity_recall',True),('coverage',True),('cost',False)]
+    for key,high in keys:
+        valid=[p for p in front if p.get(key) is not None]
+        if not valid:continue
+        p=(max if high else min)(valid,key=lambda x:x[key]); ident=tuple(p['suite'])
+        if ident not in seen:chosen.append(p);seen.add(ident)
+    for p in sorted(front,key=lambda x:x['cost']):
+        ident=tuple(p['suite'])
+        if ident not in seen:chosen.append(p);seen.add(ident)
+        if len(chosen)>=limit:break
+    return chosen[:limit]
+
+def make_profile(choice,cap_fraction,training):
+    profile={'max_cost_fraction':cap_fraction,'recall_weight':0.,'severity_weight':0.,'coverage_weight':.5,'cost_weight':.5}
+    if choice==2:profile.update({'recall_weight':.5,'severity_weight':.5,'coverage_weight':0.,'cost_weight':0.})
+    elif choice==3:profile.update({'coverage_weight':0.,'cost_weight':1.})
+    return preference_profile(training,profile),profile
+
+def run(auto=False,output=None):
+    training,target,_,_=common_genome(
+        filtered(load_instance(DATA,*DEFAULT_TRAIN,.05)),
+        filtered(load_instance(DATA,*DEFAULT_TARGET,.05)))
+    llm_seed,pool,record=load_llm_seed(POOL/f'{pair_id(DEFAULT_TARGET)}.json',training,target,1)
+    evaluator=Fitness(training); holder={}; auto_profile={'max_cost_fraction':.10,'recall_weight':0.,'severity_weight':0.,'coverage_weight':.5,'cost_weight':.5}
+    def show_and_ask(front):
+        print('\n=== Engineer review at evaluation 300 ===')
+        print('All values below come from the prior transition and are training scores.')
+        print('ID | detection | recall | severity recall | pair coverage | cost/full cost | suite size')
+        for i,p in enumerate(representatives(front),1):
+            print(f"{i:02d} | {(p.get('detection_score') or 0.0):.3f} | {p.get('recall') if p.get('recall') is not None else 'NA'} | {p.get('severity_recall') if p.get('severity_recall') is not None else 'NA'} | {p['coverage']:.3f} | {p['cost']/training.new_runtime.sum():.3%} | {len(p['suite'])}")
+        if auto:
+            pref,raw=make_profile(1,.10,training);holder.update(raw_profile=raw,participant_choice='automated default',participant_choice_text='balanced coverage and cost (automated default)',max_cost_fraction=.10)
+            return pref
+        print('\nChoose how the next 300 evaluations should rank candidates:')
+        print('1. Balance feature-pair coverage and test cost (default)')
+        print('2. Prioritize recall and severity')
+        print('3. Prioritize the smallest feasible suite')
+        choice=input('Preference [1]: ').strip() or '1'
+        if choice not in ('1','2','3'):choice='1'
+        rawcap=input('Maximum suite cost as % of full prior test cost [10]: ').strip() or '10'
+        try:cap_fraction=min(.50,max(.01,float(rawcap)/100))
+        except ValueError:cap_fraction=.10
+        pref,raw=make_profile(int(choice),cap_fraction,training)
+        holder.update(raw_profile=raw,participant_choice=choice,participant_choice_text={'1':'balance coverage and test cost','2':'prioritize regression recall and severity','3':'prioritize the smallest feasible suite'}[choice],max_cost_fraction=cap_fraction)
+        print(f"Preference saved. Continuing with cost cap {cap_fraction:.0%}.")
+        return pref
+    def progress(row):
+        print(f"evaluations={row['evaluations']} pareto_suites={len(row['front'])}",flush=True)
+    print(f"Training pair: {pair_id(DEFAULT_TRAIN)}. Target performance is scored only after the suite is locked.")
+    print(f"LLM model: {pool.get('model')} | full-pool context: {pool.get('candidate_count')} eligible historical configurations | chosen suite: #{record['suite_number']}")
+    result=run_search('interactive',evaluator,training.n,BUDGET,seed=901,population_size=40,mutation_rate=.0004,
+      seed_suites=[llm_seed],review=show_and_ask,progress=progress)
+    if 'raw_profile' not in holder:
+        raw={'max_cost_fraction':.10,'recall_weight':0.,'severity_weight':0.,'coverage_weight':.5,'cost_weight':.5}
+        holder.update(raw_profile=raw,participant_choice_text='balanced coverage and cost (automated default)',max_cost_fraction=.10)
+    pref,_=make_profile(1,float(holder['max_cost_fraction']),training)
+    # Use only the preference supplied at the midpoint to select the returned suite.
+    chosen=choose_point(result['front'],pref)
+    chosen_ids=[training.configuration_ids[i] for i in chosen['suite']]
+    # The suite is locked before measuring the next release pair.
+    target_fitness=Fitness(target)
+    actual=score_holdout(chosen['suite'],target_fitness,target)
+    saved={'training_pair':pair_id(DEFAULT_TRAIN),'heldout_pair':pair_id(DEFAULT_TARGET),'threshold':.05,
+      'budget':BUDGET,'review_evaluation':result['review']['evaluations'],'participant_choice':holder['participant_choice_text'],
+      'preference_profile':result['review']['preference'],'shown_front':result['review']['front'],
+      'selected_suite_ids':chosen_ids,'training_selected_objectives':{k:chosen.get(k) for k in ['detection_score','recall','severity_recall','coverage','cost']},
+      'heldout_metrics_after_lock':actual,'evaluations':result['evaluations'],'search_seconds':result['elapsed_seconds'],
+      'llm_model':pool.get('model'),'llm_pool_file':str((POOL/f'{pair_id(DEFAULT_TARGET)}.json').relative_to(ROOT)),
+      'limitation':'One live preference demonstration, not a human-subject evaluation.'}
+    path=Path(output) if output else ROOT/'results'/'abstract_aligned_study'/'live_demo.json'
+    path.parent.mkdir(parents=True,exist_ok=True);path.write_text(json.dumps(saved,indent=2,allow_nan=False),encoding='utf8')
+    print('\n=== Search complete ===')
+    print(f"Selected suite size: {len(chosen_ids)}")
+    print(f"Held-out recall: {actual['recall']}")
+    print(f"Held-out severity recall: {actual['severity_recall']}")
+    print(f"Held-out feature-pair coverage: {actual['coverage']:.3f}")
+    print(f"Held-out cost fraction: {actual['cost_fraction']:.3%}")
+    print(f"Saved: {path}")
+
+if __name__=='__main__':
+    ap=argparse.ArgumentParser();ap.add_argument('--auto',action='store_true',help='Use the documented profile for a non-interactive smoke run');ap.add_argument('--output')
+    args=ap.parse_args();run(auto=args.auto,output=args.output)
