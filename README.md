@@ -100,3 +100,17 @@ Target-release labels are unavailable to the search and are used only after lock
 All stochastic runs use fixed search seeds 101–130. The cached LLM response is held constant within each transition; repeated runs estimate search randomness conditional on that response. Local wall-clock time varies by machine. Do not upload `.env`; it is ignored and does not appear in the Git history.
 
 
+
+## Supplementary study of eight LLM starting suites
+
+A separate held-out experiment compares standard NSGA-II, eight cached LLM
+starting suites, a size-matched random initialization, Random Search, and
+sampled coverage-greedy. It covers three VP8 release transitions and 450
+searches. See the [supplementary report](report/supplementary_llm8/STUDY.md)
+and [results](results/final_study/). Reproduce it with the repository's
+archived full-pool responses and a fresh output directory:
+
+```sh
+python -m experiments.final_study demo --output results/llm8_demo
+python -m experiments.final_study study --output results/llm8_reproduction
+```
