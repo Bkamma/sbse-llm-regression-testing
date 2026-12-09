@@ -1,91 +1,88 @@
-# Presenter guide: Interactive LLM-Seeded NSGA-II for VP8
+# Presenter guide: VP8 regression-test selection with NSGA-II
 
-## The one-minute story
+The format the course asks for is a presentation of 8–12 slides, then a live run of the search, then questions. Every team member must be able to answer questions about the formulation, the code and the results.
 
-We need to choose which VP8 configurations to run after a software release. There are thousands of configurations and far too many possible test suites to check manually. We use NSGA-II to search for suites that catch past slowdowns, cover feature combinations and cost less to run. Our proposal adds two things: an LLM suggests a starting suite from historical configuration data, and an engineer reviews the first Pareto front and guides the second half of the search. We tested this on 13 release transitions, 30 paired searches per method per transition, with the same 600 suite evaluations. The LLM seed did not reliably improve held-out regression recall over ordinary NSGA-II. The engineer preference did what it was designed to do: it shifted results toward more coverage and lower cost, while recall stayed unchanged. That is a useful result, even though it is not an accuracy win.
+Deck: `report/VP8_SBSE_Final_Presentation.pptx`, 12 slides. The full talk track is in each slide's speaker notes. Aim for about 1 minute per slide plus 2 minutes for the live run.
 
-## Slide-by-slide talk track
+## Suggested split
 
-1. **Title:** This is the idea in the submitted abstract. NSGA-II is the foundation; LLM initialization and engineer review are the proposed extension.
-2. **Why search:** Each valid setting is a configuration. A suite is a set of configurations. With n configurations there are 2ⁿ−1 non-empty suites, so we need search rather than manual enumeration.
-3. **Fitness:** A suite is a row of zeroes and ones. We maximize detection and feature-pair coverage, and minimize measured execution cost. Detection is half recall and half severity recall.
-4. **NSGA-II flow:** Start with 40 suites. Score them, rank them, select parents, mix and mutate the bits, then keep a diverse set. Stop at 600 complete suite evaluations. An evaluation is not an iteration or a single configuration edit.
-5. **Landscape:** Many suites have similar scores, and adding a test can improve coverage or detection while increasing cost. NSGA-II keeps multiple trade-offs for an engineer.
-6. **Fair comparison:** The four proposal methods are Random Search, coverage-greedy, standard NSGA-II and interactive LLM-seeded NSGA-II. Matched-random-seed and no-review LLM runs are controls to isolate seed and review effects. All use the same objective budget and data conditions.
-7. **LLM seeding:** The model sees eligible configuration context and earlier historical data, not target-release results. One LLM suite enters a population of 40; the other 39 are random. The same cached LLM response is reused across the 30 stochastic runs.
-8. **Engineer review:** At evaluation 300, we show the initial Pareto menu. The engineer chooses what trade-off to favor. Search resumes for 300 more evaluations. The fitness equations do not change; the preference changes which candidates are favored.
-9. **Convergence:** This chart follows the three training objectives during search. It is not held-out recall. Target-release data is used after the suite is locked.
-10. **Results:** The typical selected held-out recall is zero for every method. LLM seeding and standard NSGA-II have close results and no statistically significant differences. Coverage is around 0.97, but coverage is not the same as detecting a regression.
-11. **Why transitions matter:** Results vary because some transitions have no regressions at the threshold and others have only one or a few. Preference-guided search raises coverage and lowers cost, but does not raise recall. The live human choice is a demonstration; the repeated experiments use a fixed preference proxy.
-12. **Conclusion/demo:** We tested the submitted idea and did not force a positive result. The current evidence supports the interaction as a way to select a cost-coverage trade-off, not as a way to improve regression accuracy or end-to-end speed.
+| Slides | Topic | Suggested speaker |
+|---|---|---|
+| 1–3 | Task, data, genotype, fitness, evaluation protocol | Nishanth |
+| 4–6 | Operators, landscape, novelty and controls | Bharath |
+| 7 | Live run | Bharath types, Nishanth narrates |
+| 8–9 | Convergence, comparison and statistics | Nishanth |
+| 10–12 | Why it failed on the next release, instances, conclusions | Bharath |
 
-## Key terms in everyday language
+Swap the split freely, but both of you should rehearse every slide. Questions go to whoever the instructor picks.
 
-- **Software configuration:** One valid combination of VP8 feature settings.
-- **Test suite:** The set of configurations selected to run.
-- **Search space:** Every possible non-empty set of configurations.
-- **Genotype / representation:** The computer's encoding of a candidate. Here, one bit per eligible configuration: 1 includes it and 0 leaves it out.
-- **Fitness / objective:** A number that scores what a suite achieves. We have three objectives, not one overall grade.
-- **Regression:** A configuration runs more slowly in the later version than in the earlier one by more than the threshold.
-- **Recall:** Out of all known regressions in the evaluation transition, what fraction are in the chosen suite? Higher means more regressions detected.
-- **Severity recall:** The fraction of total measured slowdown captured; larger regressions contribute more weight.
-- **Feature-pair coverage:** The fraction of distinct pairs of feature values represented in the suite. Broad coverage does not guarantee regression detection.
-- **Execution cost:** The sum of measured runtimes for the selected configurations, in the dataset's runtime units.
-- **Pareto front:** A menu of suites where improving one objective requires giving something up on another.
-- **NSGA-II:** A genetic search that ranks suites by Pareto quality and keeps a diverse set of strong alternatives.
-- **Mutation / crossover:** Mutation flips some inclusion bits; crossover combines parts of two suites.
-- **Evaluation budget:** How many complete suites can be scored. 600 means 600 suite scores, not 600 generations or edits.
-- **Release transition:** One move between consecutive measured software releases, such as v1.3.0 to v1.4.0.
-- **30 stochastic runs:** Each method is repeated 30 times with different random seeds for each transition. It does not mean 30 different LLM answers.
-- **Held-out result:** Target-release outcome kept hidden while search runs and used only after locking a suite.
-- **Preference proxy:** A saved rule representing balanced coverage and cost under a 10% cost cap. It makes runs repeatable; it is not a validated model of all engineers.
-- **Hypervolume (HV):** A summary of how much useful objective space a method's Pareto front covers. Higher is better.
-- **IGD:** Average distance from a reference Pareto front to the method's front. Lower is better.
-- **Wilcoxon signed-rank test:** A paired, non-parametric test asking whether the differences between two methods are consistently away from zero.
-- **p-value:** How surprising the observed differences would be if there were no systematic difference. A high p-value does not prove the methods are identical.
-- **Holm correction:** A conservative adjustment for testing many comparisons, reducing false discoveries.
-- **A12 effect size:** The chance that a randomly selected result from one method beats a randomly selected result from another, with cost/IGD direction reversed so lower counts as better.
+## Plain-English definitions
 
-## What we held fixed and what changed
+- **Configuration:** one combination of VP8 encoder options, for example rtQuality=1, threads=2, tokenParts=1. The dataset has 2,736 per release; we use 2,256 after removing the documented invalid rtQuality+twoPass rows.
+- **Suite:** the set of configurations we choose to re-run. Encoded as a 2,256-bit string; 1 means run it.
+- **Regression:** a configuration whose runtime rose by more than 5% from one release to the next.
+- **Detection score D:** half recall (fraction of regressions caught) plus half severity recall (the same, weighted by how big each slowdown was).
+- **Pairwise coverage Q:** the fraction of feature-value pairs, such as "rtQuality=1 together with threads_2=1", that at least one chosen configuration exercises. There are 1,077 pairs.
+- **Cost C:** the summed measured runtime of the chosen configurations, in the dataset's units.
+- **Pareto front:** suites that no other suite beats on all three objectives at once.
+- **Hypervolume (HV):** the size of the objective-space region the front dominates. Higher is better, and it rewards both quality and spread. With the reference point 1.01, values can go slightly above 1 when a front is near-perfect.
+- **A12:** the probability that a random run of method A beats a random run of method B. 0.5 means no difference; 0.97 means A almost always wins.
+- **Holm correction:** adjusts p-values because we run many tests: 195 per metric, covering 13 transitions × 15 method pairs.
+- **Training vs next release:** the search only sees transition A→B. We lock one suite, then score it on B→C.
 
-**Held fixed:** eligible configurations for a transition, dataset cleaning, fitness definitions, 40-member population, 600 objective evaluations, threshold, NSGA-II operators, and paired random seed. Target outcomes were withheld during search.
+## Live run (slide 7)
 
-**Changed:** baseline search method, initial suite source, and whether a preference was introduced at the halfway Pareto review. The LLM-seeded and interactive methods use one fixed cached LLM suite plus 39 random suites. The interactive method changes the post-review selection preference, not the fitness values.
-
-## Statistics to explain
-
-The primary comparison pairs runs with the same transition and seed. At 5%, 390 paired results are available for metrics such as HV and coverage. Recall has 270 valid pairs because only 9 of the 13 target transitions have at least one qualifying regression; recall is undefined for the other four. The NSGA-II vs LLM-seeded comparison was not significant after Holm correction for recall, severity, coverage, cost, HV, IGD or preference satisfaction. A12 values were close to 0.5. This supports “no reliable difference found,” not “the methods are proven equal.”
-
-The interactive policy did differ from ordinary NSGA-II: median transition-level coverage rose from 0.969 to 0.978, cost fraction fell from 0.00527 to 0.00484, and preference satisfaction rose from 0.958 to 0.965; these differences remained significant after Holm adjustment. HV and IGD were worse because the policy traded general Pareto quality for the stated preference. Recall and severity recall did not improve. This is the cleanest explanation of human review's effect.
-
-## Live run
-
-Run in PowerShell from the repository root:
-
-```powershell
-.\.venv\Scripts\python.exe -m experiments.human_preference_demo
+Before the talk, from the repo root:
 ```
-
-At evaluation 300, present the candidates and ask the engineer to choose the stated balance or another priority, then enter a cost cap. The actual script scores the target only after the suite is locked. For a non-interactive check, use:
-
-```powershell
-.\.venv\Scripts\python.exe -m experiments.human_preference_demo --auto --output results/abstract_aligned_study/live_demo_smoke.json
+python -m venv .venv && .venv/bin/pip install -r requirements.txt     # Windows: py -m venv .venv; .venv\Scripts\pip ...
+python -m experiments.build_llm_pools_from_seeds                      # only if results/abstract_aligned_study/llm_pools is missing
+python -m experiments.live_demo                                       # about 5 seconds; run it once to warm up
 ```
+During the talk, run `python -m experiments.live_demo`. Point out:
+1. The header: 2,256 configurations, 2^2256 suites, 8 training regressions.
+2. The per-generation lines: HV climbs from about 0.56 to about 0.998 in 16 generations, and the front grows.
+3. The two locked suites. The detection rule picks 205 configurations at 8.6% cost with training detection 1.0. On the next release it catches only 2 of 17 regressions. That leads into slide 10.
+4. The same is then repeated with the LLM seed (4 configurations in slot 1). The result is very similar.
 
-The demo smoke run completed on v1.2.0→v1.3.0 training and v1.3.0→v1.4.0 target. It reached all 600 evaluations and printed its retrospective target score only after search.
+Other options: `--target v1.3.0__v1.4.0 --seed 7` runs a different instance. `python -m experiments.human_preference_demo` is the interactive version: at evaluation 320 it shows the front and asks you to choose a preference. `--auto` runs it without input.
+Fallback: if anything breaks, slide 7 already shows the saved output of the same command (`results/live_demo_output.txt`), and the convergence chart is in `results/live_demo/`.
 
-## Likely questions
+## Key numbers to know
 
-**Why did standard NSGA-II do as well as LLM-seeded NSGA-II?** The random population has 40 diverse starting suites, and evolutionary search explores the same broad space. The LLM contributes only one candidate, based on historical configuration data, and the future transition may not repeat the same regressions. In the paired results, the LLM seed did not reliably beat a matched random seed.
+- **Size of the study:** 6 methods × 30 seeds × 13 transitions = 2,340 runs at a 5% threshold, plus 1,080 sensitivity runs at 2% and 10%.
+- **Budget:** 640 evaluations = 16 generations of 40, the same for every method.
+- **Training HV:** median over the 9 transitions with training regressions. NSGA-II 0.883, random search 0.696, coverage-greedy 0.062, LLM seed 0.902, size-matched random seed 0.902, LLM + preference 0.805.
+- **NSGA-II vs random:** significantly better on 9 of 9 transitions after Holm correction, median A12 0.97.
+- **LLM seed vs NSGA-II:** 0 of 9 significant (A12 0.49). LLM vs size-matched seed: 0 of 9 (A12 0.53).
+- **Next-release recall** (detection rule, 7–8% cost): 0 to 0.019 for all methods, against about 0.075 by chance.
+- **Why:** zero configurations regressed in two consecutive transitions, across all 13. Last release's regressors get faster next time (median 100%). The correlation between consecutive changes is negative in 12 of 13 transitions.
 
-**Did NSGA-II improve the LLM seed or corrupt it?** It evolved the full population from the seed and random companions. We record the initial LLM suite separately and compare final results. The whole LLM-seeded method was not significantly better than the matched random-seed control; this study does not show a dependable net improvement from the seed.
+## Likely questions and answers
 
-**Does the engineer change fitness?** No. Fitness says what gets measured: detection, coverage, cost. The engineer chooses which non-dominated trade-off to favor. A future project could define different objectives, but this experiment kept them fixed.
+**Formulation**
+- *Why a bit string and not a permutation?* We select a subset; order doesn't matter in this task. A permutation would suit prioritization, which is a different problem.
+- *Why these three objectives?* They are the three things a tester trades off: catching slowdowns, exercising option combinations, and test time. Detection blends recall and severity, so one huge slowdown counts more than a borderline one.
+- *Why not a single weighted objective?* The weights would be arbitrary, and the landscape (slide 5) shows strong conflict between recall and cost. A Pareto front lets the tester choose afterwards.
+- *What if a transition has no regressions?* D is undefined. The search then optimizes coverage and cost only, and hypervolume becomes 2-D. We never average 2-D and 3-D hypervolumes together.
+- *Is there leakage from the next release?* No. Search and suite choice use only A→B. `common_genome` aligns configurations by ID, and B→C is read only in `score_holdout` after the suite is locked. `tests/test_study_protocol.py` checks the choice rules.
+- *Why remove the rtQuality+twoPass rows from every release?* The dataset README says those runs were wrong from v1.4.0 on. Removing them everywhere keeps one consistent set of 2,256 configurations across all transitions.
 
-**Why is recall zero so often?** Regression configurations are sparse and change from transition to transition. Training history does not reliably identify which future configurations will slow down. A high coverage score can still miss those few regressions.
+**Algorithm and code**
+- *Where is NSGA-II?* `vp8sbse/search.py`. Look at `_fronts` (non-dominated sorting), `_crowding`, `run_search` (tournament, uniform crossover, bit-flip mutation, elitist replacement, archive), and `_random_suite` (log-uniform initial sizes).
+- *Where is the fitness?* `vp8sbse/fitness.py`, in `Fitness.__call__`. Coverage uses packed bit arrays, so one evaluation is fast.
+- *Why is mutation so small (0.0004)?* With 2,256 bits, the textbook 1/n gives about one flip per child, and 0.0004 is close to that (0.9 flips). Bigger rates add hundreds of configurations at once and destroy small, cheap suites. The tuning grid confirmed 0.0004.
+- *Why population 40 and budget 640?* Population 40 won the tuning grid. 640 is close to the 600 that an earlier budget study found practical, and 640 / 2 = 320 is a generation boundary, so all methods run identical generation schedules.
+- *How do you count the budget?* Every call to the evaluator counts, including the initial population and greedy's trial additions. The tests check that NSGA-II, the seeded engine and random search use exactly 640, and that sampled greedy stays within budget.
+- *How does the LLM seed get in?* `experiments/build_llm_pools_from_seeds.py` turns the cached gpt-5.6-luna responses in `seeds/` into per-transition pools. `load_llm_seed` maps the first suite into slot 1, and the other 39 suites are random.
+- *What is the control?* `matched_random_suite`: a random suite with the same number of configurations as the LLM seed, drawn from the same 128 candidates the model saw. It shares the seeded engine and random stream, so the comparison is paired.
+- *How is the preference applied?* After evaluation 320, within each Pareto rank, candidates are sorted by whether they are under the 10% cost cap and by 0.5·coverage + 0.5·cost saving (`_preference_score`). The objectives themselves don't change.
 
-**Does the LLM make the process faster?** The local search used about the same time for standard and LLM-seeded NSGA-II. The cached pool-generation call is outside that timing. We cannot claim end-to-end speedup; a fair deployment-time study must include LLM latency and retries.
-
-**Does a non-significant p-value prove equality?** No. It means the study did not find a reliable difference under this design. A12 and confidence intervals show practical magnitude and uncertainty.
-
-**What is the main limitation?** Only one cached model response per transition, one software system, and retrospective dataset outcomes. We cannot generalize model-response variability or actual future-release detection from this alone.
+**Results**
+- *Did the search succeed?* On the problem we formulated, yes. It is clearly and consistently better than random search and greedy, and its fronts keep improving across generations.
+- *Did the LLM help?* Not significantly on any transition. The size-matched random seed does just as well, so any small edge comes from injecting a small suite, not from the model's choice. Also, each transition uses one cached response, so we can't speak to the model's variability.
+- *Why is next-release recall so low, and below chance?* In this dataset, regressions never repeat. Configurations that regressed last time almost always get faster next time, so optimizing for last release's regressions points the search at the wrong configurations. Slide 10 shows this.
+- *Then is the project a failure?* The optimizer works. What we learned is that regression history is not a predictive signal for VP8. A practical tool would need a different signal, for example code-change information or a learned model.
+- *Why does the preference variant have lower HV?* By design. After the midpoint it focuses on cheap suites instead of spreading out the front. In return it picks higher-coverage suites under the cap (higher by A12 on all 13 transitions, significant on 3).
+- *Which statistical tests?* Mann–Whitney U for independent methods, and Wilcoxon signed-rank for the three seeded variants that share a random stream. A12 for effect size. Holm correction across 195 tests per metric.
+- *Why do some HV values exceed 1?* Because the reference point is 1.01 in each dimension. When a transition has no or almost no regressions, the problem is nearly trivial and fronts sit next to the ideal point.
+- *What would you do with more time?* Use a predictive objective instead of history, test several independent LLM responses per transition, run a real study with testers, and add more systems than VP8.
