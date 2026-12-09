@@ -4,3 +4,7 @@ __pycache__/
 *.pyc
 
 .presentation-build/
+
+# deck build dependencies and temporary run files
+report/deck/node_modules/
+results/**/*.json.tmp
