@@ -1,97 +1,83 @@
-# VP8 SBSE: which configurations to retest after a release
+# VP8 SBSE: selecting configurations to retest
 
-This repository selects VP8 encoder configurations for regression testing with multi-objective search (NSGA-II). It evaluates the selection chronologically: each search sees only the previous release transition, and the chosen suite is locked and then scored on the next transition. Following instructor feedback, standard NSGA-II is the main method. LLM seeding is a separate, controlled comparison: one gpt-5.6-luna suite in the initial population, against a size-matched random suite drawn from the same candidates.
+This project uses search-based software engineering (SBSE) to choose a VP8 encoder test suite after a release. The study first evaluates standard NSGA-II against random search and coverage-greedy search, then tests whether cached LLM-generated starting suites improve NSGA-II's search front. It also includes a fixed preference-guided arm and a suite-size-matched random control.
 
-## Final submission files
+## Final submission
 
-| What | File |
+| Deliverable | File |
 |---|---|
-| Report (PDF, 8 pages) | [`report/VP8_Final_Report.pdf`](report/VP8_Final_Report.pdf), built from [`report/report_final.md`](report/report_final.md) by `python report/build_report.py` |
-| Slides (12, with speaker notes) | [`report/VP8_SBSE_Final_Presentation.pptx`](report/VP8_SBSE_Final_Presentation.pptx), PDF preview next to it, built by `report/deck/` |
-| Presenter guide (split, live-run steps, Q&A) | [`report/presenter_guide.md`](report/presenter_guide.md) |
-| Live search run | `python -m experiments.live_demo` (about 5 s); saved output in `results/live_demo_output.txt` |
-| Main study results | `results/abstract_aligned_study/` (raw runs, analysis tables, figures, `final_numbers.json`) |
+| Final report (7 pages) | [report/VP8_Final_Report.pdf](report/VP8_Final_Report.pdf), source [report/report_final.md](report/report_final.md) |
+| Main presentation (10 slides) | [report/VP8_SBSE_Final_Presentation.pptx](report/VP8_SBSE_Final_Presentation.pptx), with a [PDF preview](report/VP8_SBSE_Final_Presentation.pdf) |
+| Study interpretation | [report/llm8_full_study/RESULTS.md](report/llm8_full_study/RESULTS.md) |
+| Presenter guide | [report/presenter_guide.md](report/presenter_guide.md) |
+| Raw runs and analysis | [results/llm8_full_study/](results/llm8_full_study/) |
 
-The other `report/VP8_Project_Presentation*.pptx` files and `report/report_draft.md` are earlier drafts, kept for history.
+The presentation tells one story: formulate and run NSGA-II first; compare its baselines; then explain LLM seeding, the matched-size control, held-out results and midpoint preference.
 
-## Main result
+## Study design
 
-- **Size of the study:** 6 methods × 30 seeds × 13 chronological transitions = 2,340 runs at a 5% regression threshold, with the same 640-evaluation budget for every method. A sensitivity study at 2% and 10% adds 1,080 runs.
-- **NSGA-II works on the formulated problem.** Median training hypervolume over the 9 transitions with training regressions is 0.883, against 0.696 for random search and 0.062 for coverage-greedy. NSGA-II is better on 9 of 9 transitions after Holm correction (median A12 0.97).
-- **LLM seeding gives no significant gain.** It is better than plain NSGA-II on 0 of 9 transitions, and a size-matched random seed performs the same (0.902 vs 0.902).
-- **The midpoint preference works as designed.** It lowers front spread and picks higher-coverage suites under the 10% cost cap.
-- **Chosen suites don't carry over to the next release.** Next-release recall is at or below chance for every method. The reason: in VP8, no configuration regressed in two consecutive transitions, and last release's regressors almost always got faster.
+- 13 chronological target transitions, 30 stochastic seeds per method and 640 objective evaluations per run (initial population included): 2,340 runs total.
+- Six methods: random search, coverage-greedy, standard NSGA-II, LLM8+NSGA-II, preference-guided LLM8+NSGA-II, and size-matched random8+NSGA-II.
+- Each 40-suite LLM population starts with 8 cached Luna proposals and 32 random suites. The matched control replaces those 8 with random suites of the same cardinalities, drawn from the full eligible configuration universe.
+- Prompts see the full 2,256-configuration universe and permitted prior-transition data, but not outcomes from the held-out target transition. Eight cached responses are fixed across the 30 search seeds; these runs measure optimizer randomness, not LLM response variability.
+- The interactive arm applies a balanced coverage/cost preference at evaluation 320 with a 10% training-cost cap. It changes selection pressure, not the fitness objectives, and is an automated preference proxy rather than a human-subject study.
 
-## Setup
+## Main findings
 
-Python 3.11 or newer.
+- Standard NSGA-II beats random search and coverage-greedy on training-front hypervolume on all 9 eligible three-objective transitions after Holm correction.
+- LLM8+NSGA-II improves training-front quality over both standard NSGA-II and the full-universe size-matched random control on all 9 eligible transitions, including the global Holm check across 54 front tests. Median A12 is about 1.00 for both comparisons.
+- Held-out regression recall is transition-specific. Across 220 held-out tests, no LLM8-versus-standard recall comparison and one LLM8-versus-matched-random recall comparison survive global Holm correction.
+- Every formal search uses 640 evaluations. The LLM-seeded searches did not show fewer iterations or faster total processing; cached response generation and network time are excluded from the search-time measurements.
+- Midpoint preference selected a different final suite in 349 of 390 paired runs, but did not produce a robust held-out recall gain over the LLM8 arm.
 
-```bash
-python -m venv .venv
-.venv/bin/pip install -r requirements.txt          # Windows: py -m venv .venv ; .venv\Scripts\pip install -r requirements.txt
-.venv/bin/pip install pytest && .venv/bin/python -m pytest -q tests   # 10 tests
-```
+These results support a bounded claim: on this cached retrospective VP8 dataset, LLM seeding improves the **training Pareto front** beyond both ordinary and size-matched random initialization. It does not establish a general held-out accuracy or processing-time advantage.
 
-No API key is needed. The LLM responses are cached in `seeds/`, and `results/abstract_aligned_study/llm_pools/` is rebuilt from them with `python -m experiments.build_llm_pools_from_seeds`. Only `python -m vp8sbse seed` calls the OpenAI API: copy `.env.example` to `.env` and set `OPENAI_API_KEY`. Never commit `.env`.
+## Setup and commands
 
-## Reproduce the main study
-
-```bash
-python -m experiments.build_llm_pools_from_seeds
-python -m experiments.abstract_aligned_study --config experiments/abstract_aligned_main.json --output results/abstract_aligned_study/main
-python -m experiments.abstract_aligned_study --config experiments/abstract_aligned_sensitivity.json --output results/abstract_aligned_study/sensitivity
-python -m experiments.slim_runs results/abstract_aligned_study/main results/abstract_aligned_study/sensitivity
-python -m experiments.analyze_abstract_aligned_study --input results/abstract_aligned_study/main --input results/abstract_aligned_study/sensitivity --output results/abstract_aligned_study/analysis
-python -m experiments.export_final_numbers
-python -m experiments.plot_landscape
-python report/make_report_figures.py && python report/build_report.py
-cd report/deck && npm install && python export_deck_data.py && node build_deck.js
-```
-
-The committed deck is final. Rebuilding it without the optional `PPTX_SKILL` theme step uses Office's default colours.
-
-- **Runtime:** the study takes about 0.6–2 s per run, about 40 minutes on 8 cores. `--only-targets <pair> ...` splits the work across parallel workers, and finished run files are skipped. The analysis streams the run files, uses about 250 MB of memory, and takes about 30 minutes.
-- **Disk:** raw runs are written at about 1.5 MB each. `slim_runs` drops only the suite lists inside history snapshots (5.3 GB → 0.8 GB), keeping every objective value and held-out score.
-- **Determinism:** all searches are seeded and give the same results on rerun. Wall-clock times vary.
-
-## Formulation in one paragraph
-
-A suite is a bit vector over the 2,256 eligible configurations. The rtQuality=1 & twoPass=1 rows, which the dataset documents as invalid from v1.4.0 on, are removed from every release. NSGA-II maximizes the detection score D = (recall + severity recall)/2 of >5% runtime regressions, maximizes pairwise feature-value coverage Q, and minimizes summed runtime C. Settings: population 40, binary tournament, uniform crossover, bit-flip mutation 0.0004, elitist replacement, 640 evaluations. One suite is chosen from the final front under a 10% cost cap, by the coverage+cost preference or by training detection, and is then scored on the next transition. Full details are in the report.
-
-## Project structure
-
-```text
-data/VP8/                         VP8 dataset and its documentation
-vp8sbse/                          data loading, fitness, NSGA-II and baseline search, CLI (python -m vp8sbse --help)
-experiments/abstract_aligned_*    main study runner, configs and analysis (final study)
-experiments/live_demo.py          live search run for the presentation
-experiments/human_preference_demo.py  interactive midpoint-preference demo (--auto for a scripted run)
-experiments/build_llm_pools_from_seeds.py, export_final_numbers.py, plot_landscape.py, slim_runs.py
-experiments/*.py (others)         earlier and supplementary studies
-results/abstract_aligned_study/   final study: llm_pools/, main/, sensitivity/, analysis/, figures_extra/, final_numbers.json
-results/ (others)                 earlier studies (tuning, budget, retrospective matrix, matched-seed, pool-size, prospective)
-seeds/                            cached gpt-5.6-luna responses, one per adjacent release pair
-report/                           report, slides, presenter guide, builders (report/deck/ for the slides)
-tests/                            search-control and study-protocol tests
-```
-
-## Study map
-
-- `results/abstract_aligned_study/` is the final study and the source of every number in the report and slides.
-- `results/tuning/`, `results/budget_*`, `results/non_llm_main/`, `results/llm_main/`, `results/combined_analysis/`, `results/matched_seed_study/`, `results/pool_size_study/` and `results/prospective/` are earlier or supplementary studies. They use different budgets, tests or protocols and are summarized in Section 7 of the report. They are not pooled with the final study.
-- `results/abstract_aligned_study/main_600/`, `sensitivity_2_10/`, `sensitivity_analysis/` and `report/VP8_Interactive_LLM_NSGA_Aligned_v6.pptx` are the earlier 600-evaluation run of the same study (commit dd91529). The 640-evaluation rerun in `main/` and `sensitivity/` replaces them for the report and slides.
-- `results/final_study/` and `report/supplementary_llm8/` are the separate three-transition LLM-initialization study described below.
-
-## Supplementary study of eight LLM starting suites
-
-A separate held-out experiment compares standard NSGA-II, eight cached LLM
-starting suites, a size-matched random initialization, Random Search, and
-sampled coverage-greedy. It covers three VP8 release transitions and 450
-searches. See the [supplementary report](report/supplementary_llm8/STUDY.md)
-and [results](results/final_study/). Reproduce it with the repository's
-archived full-pool responses and a fresh output directory:
+Python 3.11 or newer. Install dependencies in a virtual environment:
 
 ```sh
-python -m experiments.final_study demo --output results/llm8_demo
-python -m experiments.final_study study --output results/llm8_reproduction
+python -m venv .venv
+# Windows: .venv\Scripts\activate
+# macOS/Linux: source .venv/bin/activate
+pip install -r requirements.txt
 ```
+
+Recreate tables and charts from committed raw data, then rebuild the report:
+
+```sh
+python -m experiments.llm8_comparison --output results/llm8_full_study --analyze-only
+python report/build_llm8_final.py
+python report/build_report.py
+```
+
+Rerun the 30-seed study into a separate output folder:
+
+```sh
+python -m experiments.llm8_comparison --output results/llm8_reproduction --seeds 30 --budget 640
+```
+
+For a one-transition live demonstration:
+
+```sh
+python -m experiments.llm8_comparison --output results/live_demo --methods nsga2 llm8_nsga2 interactive_llm8_nsga2 --seeds 1 --budget 640 --max-transitions 1 --verbose
+```
+
+The live demo is illustrative only; statistical claims use the 30-seed matrix. Raw JSON run records contain the seed, method, transition, objective evaluations, convergence history, final Pareto front summary and selected held-out suite outcome. CSV analysis tables include transition-level results, adjusted p-values, effect sizes and wins/ties/losses.
+
+The editable PPTX is already included. Its builder and chart-workbook patch are in `report/deck/`; rebuilding it uses the bundled Artifact Tool runtime and the paths configured in `report/deck/build_llm8_deck.mjs`.
+
+## Repository map
+
+```text
+data/VP8/                    dataset and provenance
+vp8sbse/                     data, fitness, NSGA-II and baseline search
+experiments/                 study runner, analysis, and live demo commands
+results/llm8_full_study/     2,340 raw runs, configuration, tables and manifest
+report/                      final report, main slides, builders and presenter guide
+tests/                       project checks
+```
+
+## Statistical analysis
+
+For paired seeded-search contrasts, use Wilcoxon signed-rank tests. Independent random and greedy baseline contrasts use Mann-Whitney U. Holm correction is reported within contrast families and as a broader global sensitivity check. Vargha-Delaney A12 is a probability-of-superiority effect size: 0.5 indicates no directional advantage, and values nearer 1 favor the left-hand method for the metric being compared. Hypervolume is maximized; execution cost is minimized. See `results/llm8_full_study/front_quality_tests.csv`, `paired_tests.csv`, and `llm_wins_table.csv` for exact values.

@@ -1,145 +1,169 @@
-# Choosing VP8 Configurations to Retest: NSGA-II With and Without LLM-Seeded Starting Suites
+# VP8 Regression-Test Suite Selection with NSGA-II and LLM Seeding: An 8+32 Follow-up Study
 
 Nishanth Patri and Bharath Kamma
 
 ## Abstract
 
-Regression testing a configurable system after every release means choosing which configurations to re-run. That choice trades regression detection against configuration coverage and test time. We formulate suite selection for the VP8 video encoder as a three-objective search problem over 2,256 configurations, solve it with NSGA-II, and evaluate it chronologically. Each search sees only the previous release transition; the chosen suite is locked and then scored on the next transition. Following instructor feedback, standard NSGA-II is the main method, and LLM seeding is studied as a separate, controlled comparison: one suite proposed by gpt-5.6-luna is placed in the initial population, against a size-matched random suite drawn from the same candidates. We also test a midpoint preference that steers the second half of the search. Over 13 transitions and 30 seeds per method (2,340 runs), NSGA-II beats random search and a coverage-greedy baseline on training hypervolume on all 9 transitions with training regressions, and every difference survives Holm correction. The LLM seed does not change hypervolume significantly on any transition, and the size-matched random seed performs the same. On the next release, every method's chosen suite catches regressions at or below chance level. We trace this to the data: no configuration regressed in two consecutive transitions, and last release's regressors almost always got faster next time. The search algorithm works, but regression history is the wrong signal to optimize for prediction.
+After each VP8 release, engineers must decide which encoder configurations to test again. Testing all 2,256 consistently measured configurations is expensive, while a small suite may miss regressions or configuration interactions. We formulate regression-test suite selection as a multi-objective search problem and first evaluate standard NSGA-II against random search and coverage-greedy search. We then extend the submitted one-LLM-seed comparison: a 40-suite NSGA-II population begins with eight cached Luna proposals and 32 random suites. A size-matched random control tests whether the LLM's suite choices add value beyond suite size. Across 13 chronological target transitions, six methods and 30 stochastic seeds, all searches use 640 objective evaluations. NSGA-II improves three-objective training-front hypervolume over random and greedy baselines on all nine eligible training transitions. Eight-suite LLM seeding improves training hypervolume over both standard NSGA-II and the size-matched random control on all nine. This search-quality gain is not a uniform held-out accuracy gain: selected-suite recall differences are transition-specific, and only one LLM-versus-matched-random recall comparison survives Holm correction across the full set of 220 held-out tests. Search time is similar because the evaluation budget is fixed and cached LLM generation time is excluded. The evidence supports LLM initialization as a way to improve the search front on this retrospective VP8 data; it does not establish a general prediction or speed advantage.
 
-## 1. Introduction
+## 1. Introduction and motivation
 
-A software release can change performance for only some configurations. Kaltenecker et al. observed such configuration-dependent changes across releases of several configurable systems [1]. Testing one default configuration can miss them, while running every configuration after each release is costly. VP8 has 2,736 measured configurations per release, and even after removing invalid rows there are 2^2256 possible suites. The task is to pick a small suite that detects slowdowns, exercises many option combinations, and is cheap to run.
+Regression testing after a release is difficult for configurable software. A performance slowdown may appear only under a particular combination of options, so testing the default configuration is not enough. VP8's measured configuration set contains 2,736 rows per revision. The source data documents an execution discrepancy for the `rtQuality=1`, `twoPass=1` configurations from v1.4.0 onward. We remove those 480 rows from every revision to maintain one consistent comparison universe, leaving 2,256 configurations.
 
-The study asks four questions. RQ1: does NSGA-II find better trade-offs than random search and a coverage-greedy heuristic under the same evaluation budget? RQ2: does a single LLM-proposed starting suite change the search, beyond what any small injected suite would do? RQ3: what does a midpoint preference do to the result? RQ4: does a suite chosen on one release transition detect regressions in the next one, and why or why not?
+Each possible retest suite is a nonempty subset of these configurations. There are 2^2256 − 1 possible suites. Manual selection cannot feasibly inspect this space while balancing regression detection, option-pair coverage and test cost. Search-based software engineering (SBSE) gives us a way to define this tradeoff as a computable fitness problem and compare search strategies with reproducible experiments.
 
-The first proposal used an LLM to seed every search. After instructor feedback that the team should design and study the fitness function and search themselves, standard NSGA-II became the main method, and the LLM became a separate comparative run.
+The primary contribution remains a student-designed NSGA-II formulation and its comparison with simple baselines. The LLM study is an extension to the submitted abstract's one-suite seed: we test eight LLM proposals in the initial population and compare them with both standard NSGA-II and a size-matched random seed population. This change asks whether a richer set of LLM-created starting points helps the optimizer explore better training fronts.
 
 ## 2. Related work
 
-Deb et al. introduced NSGA-II, with elitist non-dominated sorting and crowding distance for diversity [2]. Henard et al. used multi-objective genetic search for product-line test generation that balances the number of products, feature coverage and cost [3]. Hierons et al. studied many-objective test-suite generation for software product lines and noted that fault-revealing products are normally unknown in advance [4]. Laaber et al. compared search-based microbenchmark prioritization with greedy heuristics, which motivates keeping simple baselines rather than assuming search always wins [5]. Lange et al. used LLMs inside black-box evolutionary search as recombination operators [6]; we instead use a model only to propose an initial suite. Kaltenecker et al.'s dataset provides the measured VP8 performance history used here [1].
+NSGA-II is an elitist multi-objective genetic algorithm. It ranks candidate solutions by Pareto dominance and uses crowding distance to keep the front diverse [2]. Search-based product-line testing has used multi-objective formulations to balance configuration coverage, test-suite size and fault detection [3]. The VP8 benchmark comes from an empirical study of performance evolution in configurable systems, which measured configuration-dependent runtime changes across software releases [1]. Recent work has explored using language models to propose or modify search candidates [4]. Our study uses an LLM only for initial suites, keeps the evolutionary search under student-designed control, and tests whether its initialization improves on random seeds.
 
-## 3. Data and problem formulation
+## 3. Problem formulation
 
-**Data.** The dataset has 15 VP8 revisions, from v0.9.1 to v1.8.0, with 2,736 configurations each [1]. Its README documents that from v1.4.0 on, configurations with rtQuality=1 and twoPass=1 actually ran with twoPass=0. To keep one consistent search space, we remove those 480 configurations from every revision, not only from v1.4.0 on. Every transition therefore has the same 2,256 configurations. Runtimes stay in the dataset's own units.
+### Representation
 
-**Representation.** A suite is a bit vector x in {0,1}^2256, where x_i = 1 means configuration i is run. A suite must contain at least one configuration.
+An eligible configuration is one fixed set of VP8 encoder option values. A test suite is a binary vector with 2,256 entries. Each entry is either 0 or 1, and at least one entry must be 1. Entry i corresponds to configuration i: 1 means include it in the suite and 0 means leave it out. The same ordered configuration IDs are used when matching a training transition to its next release.
 
-**Objectives.** Let r_i = 1 when the new runtime exceeds the old runtime by more than the threshold tau = 5%, with t_new(i)/t_old(i) - 1 > tau. Recall R(S) is the fraction of regressing configurations in S. Severity recall SR(S) weights each regression by its relative slowdown. NSGA-II maximizes the detection score D(S) = (R(S) + SR(S))/2. It also maximizes pairwise coverage Q(S): the fraction of the 1,077 observed value pairs over 27 encoded feature columns that at least one chosen configuration exercises. And it minimizes cost C(S), the sum of t_new(i) over the chosen configurations. When a transition has no qualifying regression, D is undefined and the search optimizes Q and C only.
+### Fitness and objectives
 
-**Chronological evaluation.** For each case A→B→C, the search sees only the measurements of A→B. One suite is chosen from the final front and locked. Only then are the B→C measurements loaded and the suite scored on recall, severity recall, coverage and cost. There are 13 such cases. B→C has qualifying regressions in 9 of them, and A→B has regressions in 9; the two sets overlap only partly. Configurations are matched across releases by their feature encoding.
+For release transition A to B, a configuration is a qualifying regression if its measured runtime increased by more than 5 percent. This is computed as (runtime in B divided by runtime in A) minus 1, greater than 0.05. Regression recall is:
 
-**Choosing one suite from the front.** We report two rules, both capped at 10% of the full suite's training cost. The coverage+cost rule, the preference stated in our abstract, maximizes 0.5·Q + 0.5·(1 − C/cap). The detection rule maximizes training D, breaking ties by coverage and then by lower cost. It falls back to the coverage+cost rule when training has no regressions. Only the detection rule actually tests whether optimizing detection carries over to the next release.
+Regression recall = selected qualifying regressions / all qualifying regressions.
 
-## 4. Search algorithm and variants
+Severity recall = total relative slowdown among selected qualifying regressions / total relative slowdown among all qualifying regressions. Detection score is the average of regression recall and severity recall. If the transition has no qualifying regressions, recall is undefined rather than zero, and the search uses coverage and cost for that transition.
 
-NSGA-II starts from 40 random suites whose sizes are drawn log-uniformly between 1 and 2,256. This covers both tiny, cheap suites and large, high-recall suites. Parents are chosen by binary tournament on Pareto rank and crowding distance. Uniform crossover is used because bit positions are independent configurations. Bit-flip mutation has probability 0.0004 per bit, about 0.9 flips per child. Empty children are repaired, and replacement is elitist (μ+λ) non-dominated sorting with crowding. An archive keeps the non-dominated suites found so far. A small grid of population sizes {10, 20, 40} crossed with mutation rates {0.0002, 0.0004, 0.0008} chose population 40 and mutation 0.0004 by mean hypervolume (Section 7).
+Feature-pair coverage Q(S) is the fraction of distinct eligible value pairs across VP8 feature columns represented by at least one selected configuration. Execution cost C(S) is the sum of measured later-release runtimes for configurations in S. The optimizer maximizes D and Q while minimizing C. Severity is also reported separately. This is a retrospective benchmark: held-out later-release labels are used only to score the selected suite after search, never to guide the search.
 
-Every method gets exactly 640 objective evaluations, including the initial population. That is 16 generations of 40, and the midpoint at evaluation 320 falls on a generation boundary, so all methods run the same generation schedule. The six methods are:
+### Search operators and landscape
 
-- **Random search:** independent random suites from the same size distribution.
-- **Coverage-greedy:** at each step, 16 sampled single-configuration additions are scored and the best one is kept. Every trial evaluation is charged to the budget.
-- **NSGA-II:** the main method, as described above.
-- **NSGA-II + size-matched random seed:** slot 1 of the initial population holds a random suite of the same size as the LLM suite, drawn from the same 128 candidates the model saw. The other 39 suites are random.
-- **NSGA-II + LLM seed:** slot 1 holds the first suite proposed by gpt-5.6-luna for the training pair. The model was shown the release names and the encoded features of 128 sampled configurations, with no runtimes and no regression labels. Its suites have 4–7 configurations. One cached response per pair is reused for all 30 seeds.
-- **NSGA-II + LLM seed + midpoint preference:** identical to the LLM seed variant until evaluation 320. After that, ties within a Pareto rank are broken by the coverage+cost preference under the 10% cost cap. The three seeded variants share one random stream, so they evaluate identical suites until the seed slot or the preference takes effect.
+NSGA-II uses 40 suites, binary tournament selection by non-dominated rank and crowding distance, uniform crossover, per-bit mutation probability 0.0004, and elitist replacement. Empty children are repaired. Each search is capped at 640 objective evaluations, including the initial population: 40 initial suites plus 600 subsequent evaluations (15 additional 40-evaluation batches). The 640 count is the search budget, not 640 generations.
 
-## 5. Experimental design
+The landscape combines discrete recall jumps, overlapping feature-pair coverage, and a cost objective that often favors small subsets. Recall can stay flat until a suite contains a rare regressing configuration. Coverage saturates after representative option combinations appear. These competing objectives create plateaus and tradeoffs; a single weighted score would hide them. NSGA-II retains a set of non-dominated alternatives, so it fits this landscape better than a single-solution hill climber.
 
-Each method runs 30 seeds (101–130) on each of the 13 cases at tau = 5%, for 2,340 runs. A sensitivity study repeats all six methods at tau = 2% and tau = 10% on three cases (v0.9.2→v0.9.5, v1.1.0→v1.2.0, v1.6.1→v1.7.0), for another 1,080 runs.
+## 4. Experimental design
 
-Training-front quality is measured by hypervolume, with cost normalized by the full-suite cost, the objectives converted to minimization, and the reference point at 1.01 in each dimension. Hypervolume is 3-D for the 9 cases whose training transition has regressions, and 2-D (coverage and cost) for the other 4. The two are never pooled. The 2-D cases saturate near the maximum of 1.0201 for every method, so the main comparison uses the 9 cases with a 3-D front. IGD against a pooled empirical reference front is also computed.
+The source contains 15 VP8 revisions and 14 adjacent measured release changes. The chronological protocol uses the first change as training context, then evaluates 13 following target transitions. For each target, search sees only the immediately prior training transition. It selects one solution from the final training Pareto front under the same balanced coverage-cost rule, then scores that locked suite on the next target transition.
 
-Statistics are computed per case. The three seeded variants share a random stream, so they are compared with the paired Wilcoxon signed-rank test. All other pairs use the two-sided Mann–Whitney U test. Effect size is the Vargha–Delaney A12, the probability that a run of the first method beats a run of the second, with ties counting half. We also report paired-difference bootstrap intervals. Holm correction is applied across all 195 case × method-pair tests for each metric and threshold. For next-release recall we also report a chance level: the expected recall of a uniformly random suite of the same size as the chosen one.
+Six methods are compared. Random search samples suites independently. Coverage-greedy repeatedly evaluates sampled additions and keeps the best coverage-cost move. Standard NSGA-II starts from 40 random suites. LLM8+NSGA-II starts with eight cached LLM suites and 32 random suites. The preference-guided variant uses the same population but receives the fixed preference profile at the midpoint. The size-matched random8+NSGA-II control replaces each of the eight LLM suites with a random suite of exactly the same cardinality, sampled from the full eligible configuration universe; the remaining 32 suites are identical in distribution to the baseline.
 
-All raw runs, analysis tables and figures are in `results/abstract_aligned_study/`. The code that produced them is `experiments/abstract_aligned_study.py` and `experiments/analyze_abstract_aligned_study.py`.
+The eight LLM suites are the first accepted proposal from each of eight cached prompt batches (suite IDs 1, 6, 11, 16, 21, 26, 31, 36). This provenance rule was applied without using target outcomes. Suite sizes range from 8 to 126 configurations. The cached gpt-5.6-luna prompts included all 2,256 eligible configurations and historical prior-transition runtime changes and regression labels. They excluded held-out target-release outcomes. The fixed response pools are reused across 30 seeds; therefore, 30 stochastic runs do not mean 30 different LLM responses.
 
-## 6. Results
+Every method receives 30 fixed seeds per target transition and the same 640-evaluation search budget. This yields 2,340 raw run records (6 × 13 × 30). Interactive preference is applied at evaluation 320. The automated proxy caps preferred cost at 10% of full-suite training cost and gives equal weights to coverage and cost savings; recall and severity weights are zero. This preference does not change the fitness function. It changes ranking among solutions at the same Pareto rank. It is a repeatable proxy, not a human-subject study or a language-model edit after review.
 
-### 6.1 Fitness landscape
+Search-front quality uses three-objective hypervolume only on the nine training transitions with qualifying regressions. We report held-out suite outcomes separately, because those answer whether a chosen suite generalizes to the next version. For paired seeded-search comparisons, tests are paired by seed with Wilcoxon signed-rank tests; NSGA-II versus independent random and greedy runs uses Mann–Whitney U. Vargha–Delaney A12 reports probability that a randomly selected left-method run has higher hypervolume (ties count half). Within each contrast, Holm correction is applied across eligible transitions. As a conservative sensitivity check, a second Holm correction covers all 54 front tests or all 220 held-out metric tests.
 
-![Figure 1. 4,000 random suites on v1.2.0→v1.3.0 (157 regressions). Coverage saturates after a handful of configurations; recall stays at zero until a suite contains a rare regression and then grows roughly in proportion to cost.](../results/abstract_aligned_study/figures_extra/landscape_random_suites.png)
+## 5. Results
 
-Random sampling shows the shape of the landscape (Figure 1). Suites of at most 20 configurations already reach a median coverage of 0.738, but their median recall is 0. Coverage is therefore a plateau that is reached quickly. Recall is a sparse, needle-like objective that conflicts directly with cost. With conflicting objectives and plateaus, a Pareto-based algorithm with diversity preservation is appropriate. A weighted single objective would hide the trade-off from the tester.
+### 5.1 Main NSGA-II baseline and search quality
 
-### 6.2 RQ1: NSGA-II against the baselines
+The convergence chart below follows the target v1.6.1 to v1.7.0. Its search is trained on v1.5.0 to v1.6.1. Lines show the median training-front hypervolume across 30 seeds at each 40-evaluation checkpoint. The dashed vertical line marks the preference handoff. The interactive arm changes selection pressure after the handoff; the other arms continue without that preference.
 
-![Figure 2. Median training hypervolume after each generation, over the 9 cases with training regressions.](figures/convergence.png)
+![Median training-front hypervolume over evaluations for the representative v1.5.0 to v1.6.1 training transition.](figures/llm8_convergence.png)
 
-| Method | Training HV (3-D, 9 cases) | Next-release recall, detection rule | Chance recall | Cost of chosen suite |
-|---|---|---|---|---|
-| Random search | 0.696 | 0.006 | 0.077 | 7.6% |
-| Coverage-greedy | 0.062 | 0.000 | 0.009 | 0.9% |
-| NSGA-II | 0.883 | 0.000 | 0.075 | 7.3% |
-| NSGA-II + size-matched random seed | 0.902 | 0.009 | 0.079 | 7.4% |
-| NSGA-II + LLM seed | 0.902 | 0.019 | 0.073 | 7.8% |
-| NSGA-II + LLM seed + midpoint preference | 0.805 | 0.019 | 0.077 | 8.2% |
+Across the nine eligible three-objective training transitions, standard NSGA-II's median hypervolume was 0.878 when summarizing the transition-level medians. It significantly exceeded random search and coverage-greedy on 9/9 transitions after Holm adjustment. The effect sizes were strong: median A12 was 0.951 against random search and 1.000 against coverage-greedy. This supports NSGA-II as the project's main search method for constructing a strong tradeoff front.
 
-Table 1 shows medians of per-case medians. Recall and cost are measured on the next release, over the 9 cases with held-out regressions.
+| Search method | Median of 9 transition median hypervolumes | 3-objective transitions |
+| --- | --- | --- |
+| NSGA-II | 0.878 | 9 transitions |
+| LLM8 + NSGA-II | 1.026 | 9 transitions |
+| Size-matched random8 + NSGA-II | 0.824 | 9 transitions |
+| Preference-guided LLM8 + NSGA-II | 1.026 | 9 transitions |
+| Random search | 0.689 | 9 transitions |
+| Coverage-greedy | 0.062 | 9 transitions |
 
-All NSGA-II variants keep improving for all 16 generations and pull away from random search after the second generation (Figure 2). NSGA-II's final median hypervolume is 0.883, against 0.696 for random search and 0.062 for coverage-greedy. NSGA-II beats random search on all 9 cases after Holm correction, with a median A12 of 0.97. It beats coverage-greedy on all 9 as well (A12 = 1.00). Coverage-greedy adds configurations only for coverage and never trades for detection, so its fronts are tiny and cheap. RQ1 is answered positively: on the problem as formulated, NSGA-II reliably finds better trade-offs.
+| Training-front contrast | Holm-significant by contrast / 9 | Global Holm / 54 tests | Median A12 | Direction |
+| --- | --- | --- | --- | --- |
+| NSGA-II vs random search | 9/9 | 9/54 | 0.951 | Left higher |
+| NSGA-II vs coverage-greedy | 9/9 | 9/54 | 1.000 | Left higher |
+| LLM8 + NSGA-II vs NSGA-II | 9/9 | 9/54 | 1.000 | Left higher |
+| LLM8 + NSGA-II vs size-matched random8 | 9/9 | 9/54 | 1.000 | Left higher |
+| Preference-guided vs LLM8 + NSGA-II | 9/9 | 9/54 | 0.223 | Left lower |
 
-### 6.3 RQ2 and RQ3: LLM seeding and the midpoint preference
+For the LLM8 arm, the initial cached suites raised training-front quality: LLM8+NSGA-II exceeded standard NSGA-II on all nine eligible transitions after both within-contrast and global correction. It also exceeded the size-matched random8 control on all nine. Median A12 was 1.000 against standard NSGA-II and 1.000 against matched random8. The matched control draws the same suite sizes from all eligible configurations, so this difference is evidence that the selected LLM suites supplied useful starting combinations for this training objective, beyond size alone. The finding is conditional on this cached set of eight proposals per transition.
 
-The LLM-seeded and size-matched-seeded variants both finish with a median hypervolume of 0.902, slightly above unseeded NSGA-II at 0.883. Per case, however, the LLM seed is not significantly different from NSGA-II on any of the 9 cases (median A12 = 0.49). Nor is it significantly different from the size-matched random seed (paired Wilcoxon, 0 of 9 significant, median A12 = 0.53). The size-matched random seed is likewise not different from NSGA-II. Any small benefit comes from injecting one small, cheap suite, not from what the model chose. On next-release recall, the LLM seed and NSGA-II are also not significantly different (0 of 9). The same holds at the 2% and 10% thresholds. These conclusions are conditional on one cached model response per case, reused across seeds.
+### 5.2 Held-out accuracy and per-transition results
 
-The midpoint preference lowers training hypervolume on all 9 cases (median A12 = 0.16 against the LLM seed variant). This is expected: after evaluation 320 it stops spreading the front and concentrates on suites under the cost cap. In return, under the coverage+cost rule, its chosen suite has higher coverage than the LLM seed variant's on all 13 cases by A12, significantly so on 3. The preference is a fixed, scripted profile, not a study of real testers.
+Training-front improvement does not automatically mean better regression recall on the following version. The table reports median held-out recall of the suite selected from each method's final front. N/A means the target transition has no qualifying regression and recall is undefined.
 
-### 6.4 RQ4: does the chosen suite carry over to the next release?
+| Target transition | NSGA-II | LLM8 + NSGA-II | Matched random8 | Preference-guided |
+| --- | --- | --- | --- | --- |
+| v0.9.2 to v0.9.5 | 0.000 | 0.000 | 0.000 | 0.000 |
+| v0.9.5 to v0.9.6 | 0.000 | 0.000 | 0.000 | 0.000 |
+| v0.9.6 to v0.9.7 | N/A | N/A | N/A | N/A |
+| v0.9.7-p1 to v1.0.0 | N/A | N/A | N/A | N/A |
+| v0.9.7 to v0.9.7-p1 | 0.000 | 0.000 | 0.000 | 0.000 |
+| v1.0.0 to v1.1.0 | 0.000 | 0.000 | 0.000 | 0.000 |
+| v1.1.0 to v1.2.0 | N/A | N/A | N/A | N/A |
+| v1.2.0 to v1.3.0 | 0.006 | 0.006 | 0.006 | 0.013 |
+| v1.3.0 to v1.4.0 | 0.154 | 0.154 | 0.154 | 0.154 |
+| v1.4.0 to v1.5.0 | N/A | N/A | N/A | N/A |
+| v1.5.0 to v1.6.1 | 0.019 | 0.037 | 0.019 | 0.037 |
+| v1.6.1 to v1.7.0 | 0.000 | 0.125 | 0.000 | 0.125 |
+| v1.7.0 to v1.8.0 | 0.000 | 0.000 | 0.000 | 0.059 |
 
-It does not. Under the coverage+cost rule, chosen suites cost about 0.5% of the full suite, and median next-release recall is 0 for every method. Under the detection rule, the chosen suites cost about 7–8% of the full suite and reach perfect or near-perfect training detection, yet their median next-release recall is between 0 and 0.019. Chance would be about 0.075 (Figure 3). The live demo makes this concrete. On v1.6.1→v1.7.0, NSGA-II finds a 205-configuration suite with training detection 1.0 at 8.6% cost. On v1.7.0→v1.8.0 that suite catches 2 of 17 regressions, which is about what a random suite of that size would catch.
+On the nine target transitions with regressions, LLM8+NSGA-II has statistically different recall distributions from standard NSGA-II on four transitions under correction within that contrast and metric. Against the more informative size-matched random control, three of nine transitions differ under that per-family correction. Only one of 220 held-out tests survives the conservative global Holm correction for LLM8 versus matched random8 recall; none survive global correction for LLM8 versus standard NSGA-II recall. Differences are transition-specific, not a universal recall advantage. Equal transition medians can still accompany a significant paired distribution difference because the run-by-run paired ranks differ.
 
-![Figure 3. Next-release recall of the suite chosen by training detection under a 10% cost cap, against the recall a random suite of the same size would achieve.](figures/heldout_vs_chance.png)
+| Held-out recall contrast | Within-contrast Holm significant | Global Holm significant |
+| --- | --- | --- |
+| LLM8 + NSGA-II vs NSGA-II | 4/9 | 0/220 |
+| LLM8 + NSGA-II vs matched random8 | 3/9 | 1/220 |
+| Preference-guided vs LLM8 + NSGA-II | 0/9 | 0/220 |
 
-![Figure 4. For every case, configurations that regressed in the training transition (grey) and in the next transition (red). The overlap is zero in all 13 cases.](../results/abstract_aligned_study/figures_extra/regression_persistence.png)
+The held-out suite cost share is higher for the LLM-seeded method on multiple transitions. For LLM8 versus matched random8, cost differs on 6 of 13 transitions after within-contrast correction, but only 1 survives the 220-test global correction. The contrast table and raw values are in `paired_tests.csv`. A larger cost share is a tradeoff, not an improvement. A12 is provided in the CSV; higher means the left method has higher values, so lower is preferable for cost.
 
-The reason lies in the data (Figure 4). In all 13 cases, no configuration regressed in two consecutive transitions. In the median case, every configuration that regressed in A→B became faster in B→C. The correlation between a configuration's runtime change in A→B and in B→C is negative in 12 of 13 cases. Regressions in this dataset behave like temporary slowdowns that get fixed, or like measurement noise around the 5% threshold. They are not persistent weaknesses of particular configurations. A fitness that rewards catching last release's regressions therefore steers the search toward configurations that are among the least likely to regress next, which explains recall below chance.
+For a concrete example, target v1.6.1 to v1.7.0 shows strong training-front differences and an isolated held-out recall signal. The first table reports raw, within-contrast and global Holm p-values with A12 for training hypervolume. The second reports the held-out metrics; on cost, higher A12 means the LLM method used more budget, which is worse.
 
-### 6.5 Where the search helps most
+| Training-front contrast | Raw p | Holm within contrast | Global Holm (54 tests) | A12 (higher HV better) |
+| --- | --- | --- | --- | --- |
+| NSGA-II vs random search | <0.0001 | <0.0001 | <0.0001 | 0.917 |
+| NSGA-II vs coverage-greedy | <0.0001 | <0.0001 | <0.0001 | 1.000 |
+| LLM8 + NSGA-II vs NSGA-II | <0.0001 | <0.0001 | <0.0001 | 0.891 |
+| LLM8 + NSGA-II vs size-matched random8 | <0.0001 | <0.0001 | <0.0001 | 0.914 |
+| Preference-guided vs LLM8 + NSGA-II | <0.0001 | <0.0001 | <0.0001 | 0.259 |
 
-The size of NSGA-II's advantage depends on the case. The largest hypervolume gain over random search, +0.23, is on the case scored on v1.7.0→v1.8.0. Its training transition has only 8 regressions, so a small, targeted suite can catch them all cheaply. NSGA-II finds that suite, and random sampling rarely does. The gain is smallest, +0.03, on the case scored on v1.1.0→v1.2.0, whose training transition has 272 regressions spread across the space. There, recall can only grow by adding cost, so every method faces the same steep front. When the training transition has a single regression, one cheap configuration catches it and all methods saturate. In the 4 cases with no training regressions, the problem reduces to coverage and cost, which every method solves almost perfectly.
+| Held-out contrast | Metric | Raw p | Holm within metric family | Global Holm (220 tests) | A12 (higher value) |
+| --- | --- | --- | --- | --- | --- |
+| LLM8 vs NSGA-II | recall | 0.0003 | 0.0031 | 0.0724 | 0.767 |
+| LLM8 vs matched random8 | recall | 0.0002 | 0.0015 | 0.0344 | 0.767 |
+| Preference-guided vs LLM8 | recall | 0.0833 | 0.6661 | 1.0000 | 0.550 |
+| LLM8 vs matched random8 | cost_fraction | <0.0001 | 0.0004 | 0.0059 | 0.851 |
 
-### 6.6 Sensitivity to the threshold
+Across the four principal NSGA-based methods, the median of transition-level median recall is 0.000 for standard NSGA-II, 0.000 for LLM8+NSGA-II, and 0.000 for matched random8. The median is zero for many transitions because regressions are rare and discrete; it is not evidence that no individual run found regressions. We therefore show all transition rows and count ties, not a single pooled average.
 
-At tau = 2%, NSGA-II again beats random search on training hypervolume on all 3 sensitivity cases. The LLM seed again shows no significant difference from NSGA-II or from the matched seed. Next-release recall under the detection rule is between 0.05 and 0.11 for every method, and no seeded variant is significantly different from NSGA-II. At tau = 10%, the three training transitions have at most one regression, so the comparison is uninformative.
+### 5.3 Preference-guided continuation
 
-## 7. Earlier and supplementary studies
+At evaluation 320 the interactive arm exposes its current training Pareto front and applies a balanced preference for coverage and lower execution cost under a fixed 10% training-cost limit. The original fitness objectives remain unchanged. This emulates an engineer translating a stated testing tradeoff into an NSGA-II tie-break preference; it does not use an LLM at review time. It changes the selected final suite in 349 of 390 paired interactive-versus-LLM8 runs. However, no recall or coverage difference survives correction within their metric families, and only one transition shows a corrected cost difference. The evidence shows that preference guidance can redirect the search/selection, but does not establish a general held-out accuracy improvement.
 
-The repository keeps the team's earlier studies. They use different budgets, tests and protocols, so their numbers are not pooled with the final study.
+### 5.4 Search time and evaluation budget
 
-- **Tuning** (`results/tuning`): population {10, 20, 40} crossed with mutation {0.0002, 0.0004, 0.0008}, three seeds on each of two pairs at 120 evaluations. Population 40 with mutation 0.0004 had the highest mean normalized hypervolume, 0.584. The tuning pairs also appear in later evaluations, so this is not held-out evidence.
-- **Retrospective matrix** (`results/non_llm_main`, `results/llm_main`, `results/combined_analysis`): 14 pairs × 3 thresholds at 120 evaluations, 5,082 runs. Here the oracle optimizes and evaluates on the same transition. Seeding and interaction showed no Holm-significant advantage. The earlier seeded and interactive implementations did not share batch boundaries, so their comparison could not isolate the preference effect. The final code aligns them, and a test verifies that.
-- **Budget study** (`results/budget_*`): three pairs, five seeds, 120/600/3000 evaluations. On v1.3.0→v1.4.0, NSGA-II hypervolume rose from 0.643 to 0.884 to 0.949. This motivated a budget near 600.
-- **Matched-seed and pool-size pilots** (`results/matched_seed_study`, `results/pool_size_study`): independent model responses and larger candidate pools. No LLM-versus-baseline comparison was significant after correction. Successful API calls took 8.6–32.8 s, against about 0.2–0.3 s for one search at that budget.
-- **Prospective ablation** (`results/prospective`): a historical-risk seed without an LLM. It also failed to beat NSGA-II on held-out recall, consistent with Section 6.4.
+Each formal search uses the same 640 objective evaluations. The median search time (median of transition-level medians) was 0.396 s for standard NSGA-II, 0.489 s for LLM8+NSGA-II, and 0.400 s for matched random8 on this machine. These are essentially similar; the LLM seed did not allow fewer NSGA-II evaluations. Cached LLM response generation time and network delay are not included, so the study does not show an end-to-end processing-time advantage.
 
-## 8. Threats to validity
+## 6. Interpretation and threats to validity
 
-**Internal validity.** The 640-evaluation budget is small relative to the search space, and the tuning used pairs that also appear in the evaluation. One cached LLM response per case is reused across all 30 seeds, so LLM conclusions are conditional on those responses and do not measure model variability. The LLM saw 128 sampled candidates rather than the full set. The size-matched control removes the confound of suite size and candidate pool, but not that of the specific sample.
+The most defensible conclusion is two-part. First, on the prior transition that supplies fitness labels, eight LLM seed suites measurably improve the Pareto front compared with both ordinary random initialization and a same-size random control. Second, that training advantage only sometimes transfers to regression recall on the next transition. The model is using historical experience, like an engineer, but recurring regressions are sparse and may not persist. Future prediction needs stronger prospective inputs, such as code changes or configuration-sensitive performance models.
 
-**Construct validity.** A 5% threshold on noisy runtimes may count noise as regressions, which is consistent with the reversal pattern in Section 6.4. Coverage counts pairs that include always-on indicator columns, so even one configuration scores well. Cost sums measured runtimes and ignores setup and parallelism. The preference is a fixed rule, not human judgment.
+Internal validity is limited by the fixed cached response pools: independent search seeds estimate NSGA-II stochasticity conditional on the selected LLM responses, not model-response variability. Historical labels are available in the retrospective data and would need to be available at the equivalent point in a real release workflow. The 5% threshold may treat measurement noise as a regression; sensitivity to thresholds is reported in the earlier abstract-aligned study, not rerun in this 8+32 matrix. The matched random control equalizes suite size but does not reproduce the model's proposal distribution.
 
-**Statistical validity.** Hypervolume levels from 2-D and 3-D cases are never pooled. Related release transitions are not independent projects, so we summarize per case and report counts of significant cases rather than one pooled test.
+Construct validity depends on three proxies. Feature-pair coverage measures breadth but is not fault coverage. Summed measured runtime is a proxy for execution cost, not full build and test wall time. The balanced preference profile is a fixed rule that represents one expressed tradeoff, not evidence from a study with multiple human engineers. Hypervolume depends on a fixed objective normalization and reference point; all front comparisons here use the same transition and reference within each contrast.
 
-**External validity.** The study covers one codec, one workload and one machine's measurements. Other systems may have more persistent regressions, and there history-based selection could work better.
+External validity is limited to VP8, the observed workloads and the recorded machine measurements. The results cannot establish that LLM seeding will improve test selection for another configurable system or a future release. Statistical tests are run per transition, with Holm correction and A12 reported; the 30 stochastic seeds do not create 30 independent software projects.
 
-## 9. Conclusion and future work
+## 7. Conclusion
 
-NSGA-II solves the formulated selection problem well. It beats random search and a coverage-greedy heuristic on every case with a 3-D front, and its fronts keep improving across generations. One LLM-proposed starting suite does not significantly improve on standard NSGA-II, and a size-matched random suite does just as well, so we find no benefit specific to the model. A midpoint preference works as designed, trading front spread for cheap, high-coverage suites. The chosen suites do not detect the next release's regressions better than chance, because in VP8 the configurations that regressed last time never regress again. Future work should replace regression history with a signal that predicts regressions, such as code-change information or a learned model of configuration sensitivity. It should also study real testers in the loop and extend the evaluation beyond VP8.
+The project first defines and evaluates a conventional NSGA-II search for selecting VP8 regression test suites. It beats random search and coverage-greedy on training-front hypervolume across all nine three-objective transitions. In the added 8+32 comparison, cached LLM suites improve that training-front quality beyond both NSGA-II's random initialization and same-size random suites. This is the strongest evidence that pre-seeding helped in this study.
 
-## Reproducibility
+The gain is not a guaranteed increase in held-out regression recall, and the LLM method did not use fewer NSGA-II evaluations or show faster search time. Midpoint preference changes which tradeoff the search favors without changing the fitness function, but this fixed proxy did not produce a robust recall advantage. The next useful study would collect multiple fresh LLM responses per transition and evaluate changes prospectively, with code diffs and a broader set of systems.
 
-Run `python -m pytest -q tests` for the checks; there are 10 tests. `python -m experiments.build_llm_pools_from_seeds` rebuilds the pools from the cached responses, so no API key is needed. `python -m experiments.abstract_aligned_study --config experiments/abstract_aligned_main.json --output results/abstract_aligned_study/main` reruns the study, and the sensitivity configuration works the same way. `python -m experiments.analyze_abstract_aligned_study --input results/abstract_aligned_study/main --input results/abstract_aligned_study/sensitivity --output results/abstract_aligned_study/analysis` recomputes the statistics. `python -m experiments.export_final_numbers` and `python report/make_report_figures.py` regenerate the numbers and figures in this report, and `python -m experiments.live_demo` runs the live demonstration. All runs use fixed seeds. Wall-clock times vary by machine.
+## Reproducibility and artifacts
+
+The full raw data is one JSON record per method, transition and seed in `results/llm8_full_study/runs/`. Run `python -m experiments.llm8_comparison --output results/llm8_full_study --analyze-only` to recreate the analysis tables and `python report/build_llm8_final.py` followed by `python report/build_report.py` to rebuild report figures and PDF. To rerun the full matrix, use `python -m experiments.llm8_comparison --output results/llm8_reproduction --seeds 30 --budget 640`. The live demo uses a separate one-seed run and is not included in the statistical evidence.
 
 ## References
 
-[1] C. Kaltenecker, S. Mühlbauer, A. Grebhahn, N. Siegmund, and S. Apel, “Performance evolution of configurable software systems: an empirical study,” Empirical Software Engineering, 2023. https://doi.org/10.1007/s10664-023-10338-3
+[1] C. Kaltenecker, S. Muehlbauer, A. Grebhahn, N. Siegmund, and S. Apel, "Performance evolution of configurable software systems: an empirical study," *Empirical Software Engineering*, vol. 28, 2023. https://doi.org/10.1007/s10664-023-10338-3
 
-[2] K. Deb, A. Pratap, S. Agarwal, and T. Meyarivan, “A fast and elitist multiobjective genetic algorithm: NSGA-II,” IEEE Transactions on Evolutionary Computation, 2002. https://doi.org/10.1109/4235.996017
+[2] K. Deb, A. Pratap, S. Agarwal, and T. Meyarivan, “A fast and elitist multiobjective genetic algorithm: NSGA-II,” *IEEE Transactions on Evolutionary Computation*, vol. 6, no. 2, pp. 182-197, 2002. https://doi.org/10.1109/4235.996017
 
-[3] C. Henard, M. Papadakis, G. Perrouin, J. Klein, and Y. Le Traon, “Multi-objective test generation for software product lines,” SPLC, 2013. https://orbilu.uni.lu/bitstream/10993/9918/1/p62-henard.pdf
+[3] C. Henard, M. Papadakis, G. Perrouin, J. Klein, and Y. Le Traon, "Multi-objective test generation for software product lines," *Proceedings of the 17th International Software Product Line Conference*, 2013. https://orbilu.uni.lu/bitstream/10993/9918/1/p62-henard.pdf
 
-[4] R. M. Hierons, M. Li, X. Liu, J. A. Parejo, S. Segura, and X. Yao, “Many-objective test suite generation for software product lines,” ACM Transactions on Software Engineering and Methodology, 2020. https://doi.org/10.1145/3361146
-
-[5] C. Laaber, T. Yue, and S. Ali, “Evaluating search-based software microbenchmark prioritization,” 2022. https://arxiv.org/abs/2211.13525
-
-[6] R. T. Lange, Y. Tian, and Y. Tang, “Large Language Models As Evolution Strategies,” 2024. https://arxiv.org/abs/2402.18381
+[4] R. T. Lange, Y. Tian, and Y. Tang, "Large Language Models As Evolution Strategies," arXiv:2402.18381, 2024.
